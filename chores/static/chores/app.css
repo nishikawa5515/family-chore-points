@@ -107,3 +107,5 @@ button, .button, .outline { min-height: 48px; }
 .method form, .method-note { margin-top: .65rem; }
 .method-note { color: var(--muted); overflow-wrap: anywhere; }
 #passkey-status:empty { display: none; }
+.profile-editor { max-width: 30rem; margin-top: .75rem; }
+.profile-editor summary { cursor: pointer; color: var(--green); }

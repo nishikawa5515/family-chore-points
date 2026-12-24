@@ -157,3 +157,18 @@ class WebRoleTests(TestCase):
         self.assertFalse(consume(device, token))
         set_local("chores.actor", self.parent.pk)
         self.assertTrue(consume(device, token))
+
+    def test_profile_names_respect_web_role_and_family_scope(self):
+        from .family import save_family_profile
+        bind_household("member", self.parent.pk)
+        set_local("chores.actor", self.parent.pk)
+        save_family_profile(self.parent, "親の名前", "大きな家")
+        self.assertEqual(Household.objects.get(pk=self.home.pk).name, "大きな家")
+        set_local("chores.actor", self.child.pk)
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT public.save_family_profile(%s,%s)", ["子", "別の名前"])
+            self.assertFalse(cursor.fetchone()[0])
+        save_family_profile(self.child, "子どもの名前")
+        self.child.refresh_from_db()
+        self.assertEqual(self.child.label, "子どもの名前")
+        self.assertEqual(Household.objects.get(pk=self.home.pk).name, "大きな家")
