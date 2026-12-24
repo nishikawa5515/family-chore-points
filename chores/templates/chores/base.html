@@ -1,0 +1,21 @@
+{% load static %}<!doctype html>
+<html lang="ja"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#254b3a"><title>{% block title %}ホーム{% endblock %}｜お手伝い帳</title>
+<link rel="stylesheet" href="{% static 'chores/app.css' %}">
+<link rel="manifest" href="{% static 'chores/app.webmanifest' %}">
+<link rel="icon" href="{% static 'chores/icon-192.png' %}"><link rel="apple-touch-icon" href="{% static 'chores/icon-192.png' %}">
+</head><body>
+<header><div class="bar">
+<a class="brand" href="{% url 'home' %}"><img src="{% static 'chores/icon-192.png' %}" width="36" height="36" alt="">お手伝い帳</a>
+{% if user.is_authenticated %}<form action="{% url 'logout' %}" method="post">{% csrf_token %}<button class="quiet">ログアウト</button></form>{% endif %}
+</div></header>
+{% if user.is_authenticated %}<nav aria-label="メインメニュー"><div class="bar tabs">
+{% with route=request.resolver_match.url_name %}
+<a href="{% url 'home' %}" {% if route == 'home' %}aria-current="page"{% endif %}>ホーム</a>
+{% if user.is_parent %}<a href="{% url 'catalog' %}" {% if route == 'catalog' or route == 'edit_chore' or route == 'new_chore' %}aria-current="page"{% endif %}>お手伝い</a>{% endif %}
+<a href="{% url 'history' %}" {% if route == 'history' %}aria-current="page"{% endif %}>報告履歴</a>
+<a href="{% url 'settlements' %}" {% if route == 'settlements' %}aria-current="page"{% endif %}>月末精算</a>
+{% endwith %}</div></nav>{% endif %}
+<main>{% for message in messages %}<p class="notice" role="status">{{ message }}</p>{% endfor %}{% block content %}{% endblock %}</main>
+</body></html>

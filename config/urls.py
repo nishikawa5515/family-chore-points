@@ -1,0 +1,22 @@
+from django.contrib.auth.views import LoginView, LogoutView
+from django.urls import path
+
+from chores import views
+from chores.models import Report
+
+urlpatterns = [
+    path("login/", LoginView.as_view(template_name="chores/login.html"), name="login"),
+    path("logout/", LogoutView.as_view(), name="logout"),
+    path("", views.home, name="home"),
+    path("history/", views.history, name="history"),
+    path("chores/", views.catalog, name="catalog"),
+    path("chores/new/", views.edit_chore, name="new_chore"),
+    path("chores/<int:pk>/edit/", views.edit_chore, name="edit_chore"),
+    path("chores/<int:pk>/report/", views.report, name="report"),
+    path("reports/<int:pk>/approve/", views.approve_report, name="approve"),
+    path("reports/<int:pk>/return/", views.finish_report, {"ending": Report.End.RETURNED}, name="return_report"),
+    path("reports/<int:pk>/withdraw/", views.finish_report, {"ending": Report.End.WITHDRAWN}, name="withdraw"),
+    path("reports/<int:pk>/revoke/", views.finish_report, {"ending": Report.End.REVOKED}, name="revoke"),
+    path("settlements/", views.settlements, name="settlements"),
+    path("settlements/<int:pk>/paid/", views.mark_paid, name="mark_paid"),
+]

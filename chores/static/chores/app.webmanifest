@@ -1,0 +1,9 @@
+{
+  "name": "お手伝い帳", "short_name": "お手伝い帳", "lang": "ja",
+  "start_url": "/", "scope": "/", "display": "standalone",
+  "background_color": "#f8f7f2", "theme_color": "#254b3a",
+  "icons": [
+    {"src": "icon-192.png", "type": "image/png", "sizes": "192x192"},
+    {"src": "icon-512.png", "type": "image/png", "sizes": "512x512"}
+  ]
+}

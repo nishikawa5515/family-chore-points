@@ -1,0 +1,4 @@
+{% extends 'chores/base.html' %}{% block title %}お手伝い{% endblock %}
+{% block content %}<div class="heading"><h1>お手伝い</h1><a class="button" href="{% url 'new_chore' %}">＋ 登録</a></div>
+<div class="list">{% for task in tasks %}<article class="row"><div><p class="points">{{ task.points }} pt{% if not task.active %} · 受付終了{% endif %}</p><h3>{{ task.name }}</h3></div>
+<a class="outline" href="{% url 'edit_chore' task.pk %}">編集</a></article>{% empty %}<p class="empty">最初のお手伝いを登録してください。</p>{% endfor %}</div>{% endblock %}

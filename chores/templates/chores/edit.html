@@ -1,0 +1,3 @@
+{% extends 'chores/base.html' %}{% block title %}お手伝いの設定{% endblock %}
+{% block content %}<div class="panel"><h1>お手伝いの{% if chore %}編集{% else %}登録{% endif %}</h1>
+<form method="post" class="fields">{% csrf_token %}{{ form.as_p }}<div class="actions"><button>保存する</button><a href="{% url 'catalog' %}">戻る</a></div></form></div>{% endblock %}

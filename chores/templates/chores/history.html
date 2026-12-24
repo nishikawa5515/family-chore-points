@@ -1,0 +1,9 @@
+{% extends 'chores/base.html' %}{% block title %}報告履歴{% endblock %}
+{% block content %}<h1>報告履歴</h1><div class="list">{% for r in records %}
+<article class="row"><div><p class="sub">{% if user.is_parent %}{{ r.child.label }} · {% endif %}{{ r.reported_at|date:"Y/n/j H:i" }} 報告</p><h3>{{ r.name }}</h3>
+{% if r.award %}<p class="sub">{{ r.award.approved_at|date:"Y/n/j H:i" }} 承認 · {{ r.award.month|date:"Y年n月" }}分</p>{% endif %}</div>
+<div class="value"><b>{{ r.points }} pt</b><span class="tag">{% if r.ending %}{{ r.get_ending_display }}{% elif r.award %}承認済み{% else %}承認待ち{% endif %}</span></div></article>
+{% if r.ending %}<p class="decision">{{ r.ended_at|date:"n/j H:i" }} {{ r.get_ending_display }}{% if r.reason %} · {{ r.reason }}{% endif %}</p>
+{% elif user.is_parent and r.award.month == current_period %}<form class="decision" action="{% url 'revoke' r.pk %}" method="post">{% csrf_token %}<button class="outline">承認を取り消す</button></form>
+{% elif not user.is_parent and not r.award %}<form class="decision" action="{% url 'withdraw' r.pk %}" method="post">{% csrf_token %}<button class="outline">報告を取り消す</button></form>{% endif %}
+{% empty %}<p class="empty">報告すると、ここに履歴が残ります。</p>{% endfor %}</div>{% include 'chores/pager.html' %}{% endblock %}

@@ -1,0 +1,238 @@
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timedelta
+from threading import Barrier
+from unittest import skipUnless
+from unittest.mock import patch
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+
+from django.core.management import call_command
+from django.db import close_old_connections, connection, connections
+from django.test import Client, TestCase, TransactionTestCase
+from django.urls import reverse
+from django.utils import timezone
+
+from .models import Award, Chore, Member, Report, Settlement
+from .periods import payment_deadline, period_of
+from .services import approve, close_child_months, submit_report
+
+JST = ZoneInfo("Asia/Tokyo")
+
+
+class FamilyWorkflowTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.start = datetime(2026, 3, 1, tzinfo=JST)
+        cls.march_end = datetime(2026, 3, 20, 23, 59, 59, tzinfo=JST)
+        cls.next_period = datetime(2026, 3, 21, tzinfo=JST)
+        cls.parent = Member.objects.create_user(username="parent", role="parent")
+        cls.children = [
+            Member.objects.create_user(username=f"child-{n}", date_joined=cls.start) for n in range(3)
+        ]
+        cls.task = Chore.objects.create(name="花に水をやる", points=20)
+
+    def report(self, child, submission=None):
+        self.client.force_login(child)
+        return self.client.post(reverse("report", args=[self.task.pk]), {
+            "submission": submission or uuid4(), "points": 900, "child": self.children[-1].pk,
+        })
+
+    def test_report_retry_snapshot_approval_and_payout(self):
+        child = self.children[0]
+        key = uuid4()
+        with patch("django.utils.timezone.now", return_value=self.march_end):
+            self.assertEqual(self.report(child, key).status_code, 302)
+            self.client.force_login(self.parent)
+            self.client.post(reverse("edit_chore", args=[self.task.pk]), {"name": "水やり", "points": 30})
+            self.report(child, key)
+            record = Report.objects.get()
+            self.assertEqual((record.child, record.points, record.name), (child, 20, "花に水をやる"))
+            self.assertEqual(self.report(child).status_code, 404)
+            self.client.force_login(self.parent)
+            for _ in range(2):
+                self.client.post(reverse("approve", args=[record.pk]), {"points": 999})
+            self.assertEqual(Award.objects.get().month, self.start.date())
+            self.assertEqual(self.client.get("/").context["balance"], 20)
+            self.assertEqual(self.client.get(reverse("settlements")).context["records"].paginator.count, 0)
+        with patch("django.utils.timezone.now", return_value=self.next_period):
+            self.assertEqual(self.client.get("/").context["balance"], 0)
+            self.client.get(reverse("settlements"))
+            payout = Settlement.objects.get(child=child)
+            self.assertEqual(payout.amount, 20)
+            self.assertEqual(Settlement.objects.count(), 3)
+            self.client.post(reverse("mark_paid", args=[payout.pk]), {"amount": 100})
+            zero = Settlement.objects.get(child=self.children[1])
+            self.client.post(reverse("mark_paid", args=[zero.pk]))
+            zero.refresh_from_db()
+            self.assertIsNone(zero.paid_at)
+        next_close = datetime(2026, 4, 21, tzinfo=JST)
+        with patch("django.utils.timezone.now", return_value=next_close):
+            self.client.force_login(self.parent)
+            self.client.post(reverse("mark_paid", args=[payout.pk]))
+            call_command("close_months", verbosity=0)
+            call_command("close_months", verbosity=0)
+            self.assertEqual(Settlement.objects.count(), 6)
+            payout.refresh_from_db()
+            self.assertEqual((payout.amount, payout.paid_by, payout.paid_at), (20, self.parent, self.next_period))
+            self.assertContains(self.client.get(reverse("history")), "花に水をやる")
+
+    def test_pending_crosses_jst_month_boundary(self):
+        with patch("django.utils.timezone.now", return_value=self.march_end):
+            self.report(self.children[0])
+        with patch("django.utils.timezone.now", return_value=self.next_period):
+            self.client.force_login(self.parent)
+            self.client.post(reverse("approve", args=[Report.objects.get().pk]))
+            self.client.get(reverse("settlements"))
+            self.assertEqual(Award.objects.get().month, date(2026, 4, 1))
+            self.assertEqual(Settlement.objects.get(child=self.children[0]).amount, 0)
+            self.assertEqual(self.client.get("/").context["balance"], 20)
+
+    def test_child_permissions_and_history_isolation(self):
+        child, other, _ = self.children
+        request_id = uuid4()
+        self.report(other, request_id)
+        private_task = Chore.objects.create(name="書類をまとめる", points=50)
+        private_report = submit_report(other, private_task.pk, uuid4())
+        other_row = Settlement.objects.create(child=other, month=self.start.date(), amount=50)
+        self.report(child, request_id)
+        for name, args in [("approve", [private_report.pk]), ("new_chore", []),
+                           ("edit_chore", [private_task.pk]), ("mark_paid", [other_row.pk])]:
+            self.assertEqual(self.client.post(reverse(name, args=args)).status_code, 403)
+        self.assertNotContains(self.client.get(reverse("history")), private_task.name)
+        rows = self.client.get(reverse("settlements")).context["records"]
+        self.assertTrue(all(row.child == child for row in rows))
+        self.assertFalse(Award.objects.exists())
+        self.assertEqual(self.client.get(reverse("catalog")).status_code, 403)
+        self.assertEqual(self.client.get(reverse("report", args=[private_task.pk])).status_code, 405)
+
+    def test_private_pages_and_csrf(self):
+        for name in ("home", "catalog", "history", "settlements"):
+            self.assertRedirects(self.client.get(reverse(name)), f"/login/?next={reverse(name)}")
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.parent)
+        self.assertEqual(client.post(reverse("new_chore"), {"name": "掃除", "points": 1}).status_code, 403)
+        self.assertEqual(self.client.get("/login/").status_code, 200)
+
+    def test_parent_creates_tasks_and_child_reports_again(self):
+        self.client.force_login(self.parent)
+        url = reverse("new_chore")
+        self.assertEqual(self.client.post(url, {"name": "掃除", "points": 0}).status_code, 200)
+        self.assertEqual(self.client.post(url, {"name": "掃除", "points": 3, "active": "on"}).status_code, 302)
+        self.assertTrue(Chore.objects.filter(name="掃除", active=True, points=3).exists())
+        self.assertEqual(self.client.post(reverse("report", args=[self.task.pk])).status_code, 403)
+        self.report(self.children[0])
+        self.report(self.children[0])
+        self.assertEqual(Report.objects.count(), 1)
+        self.assertEqual(self.client.get("/").context["balance"], 0)
+        self.assertEqual(self.client.get("/").context["pending_count"], 1)
+
+
+    def test_spacing_midnight_and_three_per_jst_day(self):
+        child, other, _ = self.children
+        start = datetime(2026, 4, 2, 23, tzinfo=JST)
+        for hours, expected_count in [(0, 1), (1, 1), (3.99, 1), (4, 2), (8, 3), (12, 4), (16, 4)]:
+            with patch.object(timezone, "now", return_value=start + timedelta(hours=hours)):
+                self.report(child)
+                self.assertEqual(Report.objects.filter(child=child).count(), expected_count)
+        with patch.object(timezone, "now", return_value=start + timedelta(hours=16)):
+            self.report(other)
+            self.assertEqual(Report.objects.filter(child=other).count(), 1)
+
+    def test_return_withdraw_and_revoke_restore_reporting(self):
+        child, sibling, _ = self.children
+        with patch.object(timezone, "now", return_value=self.march_end):
+            self.report(child)
+            first = Report.objects.get()
+            self.client.force_login(sibling)
+            self.assertEqual(self.client.post(reverse("withdraw", args=[first.pk])).status_code, 404)
+            self.assertEqual(self.client.post(reverse("return_report", args=[first.pk])).status_code, 403)
+            self.client.force_login(child)
+            self.client.post(reverse("withdraw", args=[first.pk]))
+            self.report(child)
+            second = Report.objects.latest("pk")
+            self.client.force_login(self.parent)
+            self.client.post(reverse("return_report", args=[second.pk]), {"reason": " "})
+            second.refresh_from_db()
+            self.assertFalse(second.ending)
+            self.client.post(reverse("return_report", args=[second.pk]), {"reason": "台所も確認してね"})
+            self.report(child)
+            third = Report.objects.latest("pk")
+            self.assertContains(self.client.get(reverse("history")), "台所も確認してね")
+            self.client.force_login(self.parent)
+            for record in (first, second, third):
+                self.client.post(reverse("approve", args=[record.pk]))
+            self.assertEqual(Award.objects.count(), 1)
+            self.client.force_login(sibling)
+            self.assertContains(self.client.get("/"), child.label)
+            self.assertContains(self.client.get("/"), "20 pt")
+            self.assertNotContains(self.client.get(reverse("history")), "台所も確認してね")
+            self.client.force_login(self.parent)
+            self.client.post(reverse("revoke", args=[third.pk]))
+            self.assertEqual(self.client.get("/").context["balance"], 0)
+            self.client.post(reverse("approve", args=[third.pk]))
+            self.report(child)
+            fourth = Report.objects.latest("pk")
+            self.assertEqual(Report.objects.filter(ending="").count(), 1)
+            self.client.force_login(self.parent)
+            self.client.post(reverse("approve", args=[fourth.pk]))
+        with patch.object(timezone, "now", return_value=self.next_period):
+            self.client.post(reverse("revoke", args=[fourth.pk]))
+            fourth.refresh_from_db()
+            self.assertFalse(fourth.ending)
+            self.client.get(reverse("settlements"))
+            self.assertEqual(Settlement.objects.get(child=child).amount, 20)
+
+    def test_payment_gate_and_calendar(self):
+        self.assertEqual(period_of(datetime(2026, 12, 21, tzinfo=JST)), date(2027, 1, 1))
+        self.assertEqual(payment_deadline(date(2028, 2, 1)), date(2028, 2, 29))
+        row = Settlement.objects.create(child=self.children[0], month=self.start.date(), amount=20)
+        with patch.object(timezone, "now", return_value=self.march_end):
+            self.client.force_login(self.parent)
+            self.assertNotContains(self.client.get(reverse("settlements")), reverse("mark_paid", args=[row.pk]))
+            self.client.post(reverse("mark_paid", args=[row.pk]))
+            row.refresh_from_db()
+            self.assertIsNone(row.paid_at)
+        with patch.object(timezone, "now", return_value=self.next_period):
+            self.assertContains(self.client.get(reverse("settlements")), reverse("mark_paid", args=[row.pk]))
+            self.client.post(reverse("mark_paid", args=[row.pk]))
+            row.refresh_from_db()
+            self.assertEqual(row.paid_at, self.next_period)
+
+
+@skipUnless(connection.vendor == "postgresql", "行ロックの検証にはPostgreSQLを使用します。")
+class ConcurrencyTests(TransactionTestCase):
+    def test_simultaneous_reports_approvals_and_closings(self):
+        parent = Member.objects.create_user(username="parent", role="parent")
+        child = Member.objects.create_user(username="child")
+        child.date_joined = datetime(2026, 3, 1, tzinfo=JST)
+        child.save()
+        chore = Chore.objects.create(name="食器を洗う", points=30)
+        key = uuid4()
+
+        def race(*jobs):
+            start = Barrier(len(jobs))
+
+            def run(job):
+                close_old_connections()
+                try:
+                    start.wait(timeout=10)
+                    job()
+                finally:
+                    connections.close_all()
+
+            with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+                list(pool.map(run, jobs))
+
+        def report():
+            submit_report(child, chore.pk, key)
+
+        race(report, report)
+        record = Report.objects.get()
+        with patch.object(timezone, "now", return_value=datetime(2026, 4, 1, tzinfo=JST)):
+            race(lambda: approve(parent, record.pk), lambda: approve(parent, record.pk),
+                 lambda: close_child_months(child.pk), lambda: close_child_months(child.pk))
+        self.assertEqual(Award.objects.get().month.month, 4)
+        self.assertEqual(Settlement.objects.get().amount, 0)
+        with patch.object(timezone, "now", return_value=datetime(2026, 5, 1, tzinfo=JST)):
+            race(lambda: close_child_months(child.pk), lambda: close_child_months(child.pk))
+        self.assertEqual(list(Settlement.objects.order_by("month").values_list("amount", flat=True)), [0, 30])

@@ -1,0 +1,23 @@
+{% extends 'chores/base.html' %}
+{% load static %}{% block content %}
+<p class="eyebrow">{{ month|date:"Y年n月" }} ／ {{ user.get_role_display }}のホーム · 20日締め</p>
+{% if user.is_parent %}<h1>{{ user.label }}さん</h1>{% else %}<h1>お手伝いを報告</h1>{% endif %}
+
+{% if user.is_parent %}
+{% include "chores/summary.html" %}
+<h2>承認する報告</h2><div class="list">
+{% for r in pending %}<article class="row"><div><p class="sub">{{ r.child.label }} · {{ r.reported_at|date:"n/j H:i" }}</p><h3>{{ r.name }}</h3></div>
+<form action="{% url 'approve' r.pk %}" method="post">{% csrf_token %}<button>{{ r.points }} pt 承認</button></form></article>
+<details class="decision"><summary>理由を添えて差し戻す</summary><form action="{% url 'return_report' r.pk %}" method="post">{% csrf_token %}<label>差し戻し理由 <input required maxlength="160" name="reason"></label><button>差し戻す</button></form></details>
+{% empty %}<p class="empty">承認待ちの報告はありません。</p>{% endfor %}</div>
+{% include 'chores/pager.html' with records=pending %}
+{% else %}
+<p class="intro">同じお手伝いは4時間以上空けて、1日3回まで報告できます。</p><div class="list">
+{% for task,token,available in tasks %}<article class="row"><div><p class="points">{{ task.points }} pt</p><h3>{{ task.name }}</h3></div>
+{% if available %}<p class="next-time">次の報告<br><time datetime="{{ available|date:'c' }}">{{ available|date:"n/j H:i:s" }}</time> から</p>{% else %}<form action="{% url 'report' task.pk %}" method="post">{% csrf_token %}<input type="hidden" name="submission" value="{{ token }}"><button>完了を報告</button></form>{% endif %}</article>
+{% empty %}<p class="empty">受付中のお手伝いはまだありません。</p>{% endfor %}</div>
+{% include "chores/summary.html" %}
+{% endif %}
+{% if children %}<h2>{% if user.is_parent %}子ども別のポイント{% else %}きょうだいの今期のポイント{% endif %}</h2><div class="list">{% for child,total in children %}<div class="row"><h3>{{ child }}</h3><b>{{ total }} pt</b></div>
+{% empty %}<p class="empty">子どものアカウントがまだありません。</p>{% endfor %}</div>
+{% endif %}{% if not user.is_parent %}<script defer src="{% static 'chores/availability.js' %}"></script>{% endif %}{% endblock %}

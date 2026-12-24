@@ -1,0 +1,76 @@
+from django.contrib.auth.models import AbstractUser
+from django.core.validators import MinValueValidator
+from django.db import models
+from django.utils import timezone
+
+from .periods import payment_deadline
+
+
+class Member(AbstractUser):
+    class Role(models.TextChoices):
+        PARENT = "parent", "親"
+        CHILD = "child", "子ども"
+
+    role = models.CharField(max_length=6, choices=Role, default=Role.CHILD)
+
+    @property
+    def label(self):
+        return self.first_name or self.username
+
+    @property
+    def is_parent(self):
+        return self.role == self.Role.PARENT
+
+
+class Chore(models.Model):
+    name = models.CharField("お手伝いの名前", max_length=80)
+    points = models.PositiveIntegerField("ポイント", validators=[MinValueValidator(1)])
+    active = models.BooleanField("報告を受け付ける", default=True)
+
+    class Meta:
+        constraints = [models.CheckConstraint(condition=models.Q(points__gt=0), name="positive_chore_points")]
+
+
+class Report(models.Model):
+    class End(models.TextChoices):
+        WITHDRAWN = "withdrawn", "本人取り消し"
+        RETURNED = "returned", "差し戻し"
+        REVOKED = "revoked", "承認取り消し"
+
+    ending = models.CharField(max_length=10, choices=End, blank=True, default="")
+    ended_at = models.DateTimeField(null=True)
+    ended_by = models.ForeignKey(Member, null=True, related_name="ended_reports", on_delete=models.PROTECT)
+    reason = models.CharField(max_length=160, blank=True, default="")
+    child = models.ForeignKey(Member, on_delete=models.PROTECT)
+    chore = models.ForeignKey(Chore, on_delete=models.PROTECT)
+    name = models.CharField(max_length=80)
+    points = models.PositiveIntegerField()
+    submission = models.UUIDField()
+    reported_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["child", "submission"], name="unique_child_submission")]
+
+
+class Award(models.Model):
+    report = models.OneToOneField(Report, on_delete=models.PROTECT)
+    parent = models.ForeignKey(Member, on_delete=models.PROTECT)
+    approved_at = models.DateTimeField()
+    month = models.DateField(db_index=True)
+    # The approved amount is the immutable point snapshot on the report.
+
+
+class Settlement(models.Model):
+    child = models.ForeignKey(Member, related_name="settlements", on_delete=models.PROTECT)
+    month = models.DateField()
+    amount = models.PositiveBigIntegerField()
+    closed_at = models.DateTimeField(default=timezone.now)
+    @property
+    def deadline(self):
+        return payment_deadline(self.month)
+
+    paid_at = models.DateTimeField(null=True)
+    paid_by = models.ForeignKey(Member, null=True, related_name="payments", on_delete=models.PROTECT)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["child", "month"], name="unique_child_month")]

@@ -1,0 +1,1 @@
+{% if records.has_other_pages %}<div class="pagination">{% if records.has_previous %}<a href="?page={{ records.previous_page_number }}">前へ</a>{% endif %}<span>{{ records.number }} / {{ records.paginator.num_pages }}</span>{% if records.has_next %}<a href="?page={{ records.next_page_number }}">次へ</a>{% endif %}</div>{% endif %}

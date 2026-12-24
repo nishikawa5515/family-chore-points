@@ -1,0 +1,7 @@
+{% extends 'chores/base.html' %}{% block title %}月末精算{% endblock %}
+{% block content %}<h1>月末精算</h1><p class="intro">毎月20日締め・月末払い。21日から支払いを記録できます。</p>
+<div class="list">{% for s in records %}<article class="row"><div><p class="sub">{{ s.month|date:"Y年n月" }}分{% if user.is_parent %} · {{ s.child.label }}{% endif %}</p>
+<h3>{{ s.amount }} 円</h3><p class="sub">支払期限 {{ s.deadline|date:"Y/n/j" }}</p>{% if s.paid_at %}<p class="sub">{{ s.paid_at|date:"Y/n/j" }} 支払い済み</p>{% endif %}</div>
+{% if not s.amount %}<span class="tag">支払い不要</span>{% elif s.paid_at %}<span class="tag">支払い済み</span>
+{% elif user.is_parent and s.month < current_period %}<a class="button" href="{% url 'mark_paid' s.pk %}">支払いを記録</a>{% else %}<span class="tag">未払い</span>{% endif %}</article>
+{% empty %}<p class="empty">最初の締め日を過ぎると、ここに精算額が表示されます。</p>{% endfor %}</div>{% include 'chores/pager.html' %}{% endblock %}

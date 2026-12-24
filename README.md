@@ -1,13 +1,56 @@
-# お手伝いポイント
+# お手伝い帳
 
-家族のスマートフォンで、お手伝いの完了報告からお小遣いの月末精算までを管理する、自宅サーバー向けのWebアプリです。親1人と子ども3人以上の利用を想定します。
+家族のスマホでお手伝いの報告、承認、お小遣いの精算を管理するWebアプリです。親が登録したお手伝いを子どもが報告し、親が承認すると1ポイント＝1円で加算します。
 
-子どもが登録済みのお手伝いを選んで報告し、親が承認するとポイントが付きます。1ポイントは1円です。月末に子どもごとの金額を確定し、実際にお金を渡した親が支払い済みとして記録します。
+- 同じ子ども・同じお手伝いは4時間以上空け、日本時間の1日につき3回まで報告できます。
+- 子どもは承認待ちの報告を取り消せます。親は理由を添えて差し戻せます。
+- 前月21日から当月20日までの承認分をまとめ、21日から月末までに支払います。親は現金を渡した後、名前と金額を確認して記録します。
+- きょうだいには名前と今期の合計だけを表示します。各自の履歴と精算の詳細は本人と親が確認できます。
 
-## 開発状況
+[設計と画面の仕様](docs/design.md)
 
-現在は設計段階です。画面と操作手順は既存のシンプル版を基準とし、試作品の確認後に実装構成を確定します。[初版の設計案](docs/design.md)
+## 手元で起動
 
-## 公開する資料
+Python 3.13を想定しています。開発モードではSQLiteを使用します。
 
-画面例や動作確認には架空の家族とお手伝いを使います。本番の認証情報、データベース、バックアップ、家庭内ネットワークの設定値は運用環境で管理します。
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -r requirements.txt
+export DJANGO_DEV=1
+python manage.py migrate
+python manage.py add_member parent parent --name 親
+python manage.py add_member child child1 --name そら
+python manage.py add_member child child2 --name あお
+python manage.py add_member child child3 --name はる
+python manage.py runserver
+```
+
+各アカウントのパスワードは対話入力です。ブラウザーで http://127.0.0.1:8000/ を開き、親でログインして「お手伝い」から最初の項目を登録してください。スマホではHTTPSで開き、ブラウザーのホーム画面への追加を使えます。
+
+## 軽量VMで動かす
+
+同じVMにPostgreSQLとWebアプリを置きます。アプリ用DBとその所有ユーザーを用意し、.env.example を .env にコピーして認証情報とドメインを設定してください。DJANGO_SECRET_KEY には新しいランダムな値を指定します。以下はアプリのディレクトリで実行します。
+
+```sh
+chmod 600 .env
+unset DJANGO_DEV
+set -a
+. ./.env
+set +a
+.venv/bin/python manage.py migrate
+.venv/bin/python manage.py collectstatic --noinput
+.venv/bin/gunicorn --bind 127.0.0.1:8000 config.wsgi:application
+```
+
+アカウントの作成方法は開発時と共通です。既存のHTTPSリバースプロキシからこのアドレスに接続し、元のHostを渡し、X-Forwarded-Protoをプロキシ側でhttpsに上書きします。GunicornはVMのサービスとして起動します。
+
+## 締め処理とテスト
+
+精算一覧を開くと終了済みの期間を自動で確定します。無人でも確定させるには、毎日1回、アプリと同じ環境変数で次のコマンドを実行します。停止期間があっても、次回の実行で追いつきます。
+
+```sh
+.venv/bin/python manage.py close_months
+```
+
+開発環境のテストは `DJANGO_DEV=1 .venv/bin/python manage.py test` で実行します。行ロックを含む全テストには、検証用PostgreSQLを使い、PGDATABASE、PGUSER、PGHOSTなどを設定してください。テスト用DBを作成できるユーザーが必要です。
