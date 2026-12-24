@@ -267,6 +267,7 @@ class SignupForm(forms.Form):
 
 
 class SignupCodeForm(RegistrationForm):
+    family_name = forms.CharField(label="家庭名（あとから設定できます）", max_length=80, required=False)
     code = forms.RegexField(label="メールの6桁コード", regex=r"^[0-9]{6}$", max_length=6,
                            widget=forms.TextInput(attrs={"autocomplete": "one-time-code", "inputmode": "numeric"}))
     remember = forms.BooleanField(label="この端末でログインを記憶する（30日間）", required=False)
@@ -340,6 +341,9 @@ def signup_code(request):
                 Invitation.objects.get(nonce=ticket.nonce).delete()
                 ticket.delete()
                 set_local("chores.actor", member.pk)
+                if form.cleaned_data["family_name"]:
+                    from .family import save_family_profile
+                    save_family_profile(member, member.first_name, form.cleaned_data["family_name"])
                 device = AccountAuthenticator.objects.create(member=member)
                 return complete_login(request, {"proofs": ["email"], "remember": form.cleaned_data["remember"],
                                                 "next": reverse("home")}, member, device)

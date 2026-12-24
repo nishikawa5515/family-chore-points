@@ -29,7 +29,7 @@ def send_challenge(member, purpose):
         return None
     nonce = token_urlsafe(32)
     code = f"{randbelow(1000000):06d}"
-    label = "ログイン" if purpose == "login" else "退会手続き"
+    label = {"login": "ログイン", "email_registration": "メール認証の登録"}.get(purpose, "退会手続き")
     subject = ("【テスト】" if settings.IS_TEST_ENVIRONMENT else "") + f"お手伝い通帳の{label}コード"
     try:
         sent = send_mail(subject, f"{label}の確認コードは {code} です。5分以内に手続きを始めた画面に入力してください。",

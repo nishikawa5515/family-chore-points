@@ -1,6 +1,6 @@
 {% extends 'chores/base.html' %}
 {% load static %}{% block content %}
-<p class="eyebrow">{{ month|date:"Y年n月" }} ／ {{ user.get_role_display }}のホーム · 20日締め</p>
+<p class="eyebrow">{% if user.household.name %}{{ user.household.name }} ／ {% endif %}{{ month|date:"Y年n月" }} ／ {{ user.get_role_display }}のホーム · 20日締め</p>
 {% if user.is_parent %}<h1>{{ user.label }}さん</h1>{% else %}<h1>お手伝いを報告</h1>{% endif %}
 
 {% if user.is_parent %}

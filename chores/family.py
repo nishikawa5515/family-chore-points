@@ -15,7 +15,7 @@ from django.views.decorators.http import require_http_methods
 
 from .db_scope import set_local
 from .mailcodes import send_challenge, verify_challenge
-from .models import AccountAuthenticator, Member, Passkey
+from .models import AccountAuthenticator, Household, Member, Passkey
 from .views import require_parent
 
 
@@ -27,8 +27,41 @@ def child_modes(account):
         with connection.cursor() as cursor:
             cursor.execute("SELECT * FROM public.child_modes_for_actor()")
             return cursor.fetchall()
-    return [(child.pk, child.household_id, Member.objects.get(household_id=child.household_id, role="parent").label)
-            for child in account.child_modes.filter(is_active=True).order_by("pk")]
+    children = account.child_modes.filter(is_active=True).select_related("household").order_by("pk")
+    result = []
+    for child in children:
+        label = child.household.name
+        if not label:
+            parent = Member.objects.get(household_id=child.household_id, role="parent")
+            label = f"{parent.label}さんの家庭"
+        result.append((child.pk, child.household_id, label))
+    return result
+
+
+class FamilyProfileForm(forms.Form):
+    display_name = forms.CharField(label="この家庭での表示名", max_length=80)
+    family_name = forms.CharField(label="家庭名", max_length=80, required=False)
+
+    def __init__(self, member, data=None):
+        super().__init__(data, initial={"display_name": member.label, "family_name": member.household.name})
+        if not member.is_parent:
+            self.fields.pop("family_name")
+
+
+@transaction.atomic
+def save_family_profile(member, display_name, family_name=None):
+    if family_name is not None and not member.is_parent:
+        raise PermissionDenied
+    if connection.vendor == "postgresql":
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT public.save_family_profile(%s,%s)", [display_name, family_name])
+            if not cursor.fetchone()[0]:
+                raise PermissionDenied
+    else:
+        if not Member.objects.filter(pk=member.pk, household_id=member.household_id, is_active=True).update(first_name=display_name):
+            raise PermissionDenied
+        if family_name is not None:
+            Household.objects.filter(pk=member.household_id).update(name=family_name)
 
 
 class FamilyModeMiddleware:
@@ -49,7 +82,7 @@ class FamilyModeMiddleware:
             "login", "second_factor", "logout", "join", "confirm_email", "check_account_email", "signup",
         }:
             return
-        for member_id, family_id, parent_name in child_modes(account):
+        for member_id, family_id, family_label in child_modes(account):
             if member_id == selected:
                 set_local("chores.household", family_id)
                 members = Member.objects.filter(pk=selected, login_owner_id=account.pk, is_active=True, role="child")
@@ -59,7 +92,7 @@ class FamilyModeMiddleware:
                 if child:
                     set_local("chores.actor", child.pk)
                     request.user = child
-                    request.mode_family = parent_name
+                    request.mode_family = family_label
                     return
                 break
         request.session.pop("child_mode", None)
@@ -75,6 +108,7 @@ def accept_child_mode(request, invite):
             or account.verified_email != invite.email or account.email.lower() != invite.email):
         raise PermissionDenied("招待を受け取った親アカウントでログインしてください。")
     parent = get_object_or_404(Member, household_id=invite.household_id, role="parent", is_active=True)
+    family_label = parent.household.name or f"{parent.label}さんの家庭"
     if request.method == "POST":
         child = Member(login_owner_id=account.pk, household_id=invite.household_id, role="child",
                        username="family-" + uuid4().hex, first_name=account.label)
@@ -82,9 +116,9 @@ def accept_child_mode(request, invite):
         child.save()
         invite.delete()
         request.session["child_mode"] = child.pk
-        messages.success(request, f"{parent.label}さんの家庭に子どもとして参加しました。")
+        messages.success(request, f"{family_label}に子どもとして参加しました。")
         return redirect("home")
-    return render(request, "chores/accept_mode.html", {"parent": parent})
+    return render(request, "chores/accept_mode.html", {"family_label": family_label})
 
 
 @login_required
@@ -96,10 +130,20 @@ def modes(request):
     set_local("chores.household", account.household_id)
     has_app = AccountAuthenticator.objects.filter(member=account).exclude(secret=b"").exists()
     has_passkey = Passkey.objects.filter(device_id=account.pk).exists()
+    own_family_name = account.household.name
     choices = child_modes(account)
     set_local("chores.household", request.user.household_id)
     set_local("chores.actor", request.user.pk)
-    if request.method == "POST":
+    editing = request.method == "POST" and request.POST.get("action") == "profile"
+    profile_form = FamilyProfileForm(request.user, request.POST if editing else None)
+    if editing:
+        if request.POST.get("profile") != str(request.user.pk) or (not request.user.is_parent and "family_name" in request.POST):
+            raise PermissionDenied
+        if profile_form.is_valid():
+            save_family_profile(request.user, profile_form.cleaned_data["display_name"], profile_form.cleaned_data.get("family_name"))
+            messages.success(request, "この家庭の設定を保存しました。")
+            return redirect("family_modes")
+    elif request.method == "POST":
         selected = request.POST.get("member")
         if selected == str(account.pk):
             request.session.pop("child_mode", None)
@@ -112,6 +156,7 @@ def modes(request):
     pending = (Member.objects.filter(household_id=request.user.household_id, role="child", is_active=True,
                                      leave_requested_at__isnull=False) if request.user.is_parent else [])
     return render(request, "chores/family_modes.html", {"account": account, "choices": choices, "pending": pending,
+                                                        "own_family_name": own_family_name, "profile_form": profile_form,
                                                         "has_app": has_app, "has_passkey": has_passkey})
 
 

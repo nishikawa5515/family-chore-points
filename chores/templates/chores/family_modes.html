@@ -1,12 +1,15 @@
 {% extends 'chores/base.html' %}{% block title %}アカウント{% endblock %}
-{% block content %}<h1>アカウント</h1><p>{{ account.email }} ／ 現在は{{ user.get_role_display }}モード{% if request.mode_family %}（{{ request.mode_family }}さんの家庭）{% endif %}</p>
+{% block content %}<h1>アカウント</h1><p>{{ account.email }} ／ 現在は{{ user.get_role_display }}モード（{% firstof user.household.name request.mode_family "自分の家庭" %}）</p>
+<p>この家庭での表示名：{{ user.label }}</p>
+<details class="profile-editor"{% if profile_form.errors %} open{% endif %}><summary>{% if user.is_parent %}家庭名・表示名を編集{% else %}表示名を編集{% endif %}</summary>
+<form method="post" class="fields">{% csrf_token %}{{ profile_form.as_p }}<input type="hidden" name="profile" value="{{ user.pk }}"><button name="action" value="profile">保存</button></form></details>
 <h2>ログイン方法</h2><dl class="list auth-status">
-<div class="row"><dt>パスキー</dt><dd>{% if has_passkey %}登録済み{% else %}未登録{% endif %}</dd></div>
-<div class="row"><dt>認証アプリ</dt><dd>{% if has_app %}登録済み{% else %}未登録{% endif %}</dd></div>
-<div class="row"><dt>予備のメール</dt><dd>{% if account.email and not account.needs_email_check %}確認済み{% else %}未確認{% endif %}</dd></div></dl>
-{% if user.pk == account.pk %}<p><a href="{% url 'security' %}">ログイン方法の設定</a></p>{% endif %}
-{% if choices %}<h2>使う家庭と役割</h2><div class="list"><form class="row" method="post">{% csrf_token %}<span>自分の家庭</span><button name="member" value="{{ account.pk }}">親モード</button></form>
-{% for pk,family,parent in choices %}<form class="row" method="post">{% csrf_token %}<span>{{ parent }}さんの家庭</span><button name="member" value="{{ pk }}">子モード</button></form>{% endfor %}</div>{% endif %}
+<div class="row"><dt>メール認証</dt><dd>{% if account.email and not account.needs_email_check %}登録済み{% else %}未登録{% endif %}</dd></div>
+<div class="row"><dt>パスキー認証</dt><dd>{% if has_passkey %}登録済み{% else %}未登録{% endif %}</dd></div>
+<div class="row"><dt>認証アプリ認証</dt><dd>{% if has_app %}登録済み{% else %}未登録{% endif %}</dd></div></dl>
+{% if user.pk == account.pk %}<p><a href="{% url 'security' %}?from=account">ログイン方法の設定</a></p>{% endif %}
+{% if choices %}<h2>使う家庭と役割</h2><div class="list"><form class="row" method="post">{% csrf_token %}<span>{{ own_family_name|default:"自分の家庭" }}</span><button name="member" value="{{ account.pk }}">親モード</button></form>
+{% for pk,family,label in choices %}<form class="row" method="post">{% csrf_token %}<span>{{ label }}</span><button name="member" value="{{ pk }}">子モード</button></form>{% endfor %}</div>{% endif %}
 {% if user.is_parent %}{% if pending %}<h2>退会の申請</h2><div class="list">{% for child in pending %}<div class="row"><span>{{ child.label }}さん</span><a href="{% url 'approve_leave' child.pk %}">申請を確認</a></div>{% endfor %}</div>{% endif %}
 {% elif user.leave_requested_at %}<p>退会申請を受け付けました。親の承認を待っています。</p>{% else %}<p><a href="{% url 'request_leave' user.pk %}">この家庭からの退会を申請</a></p>{% endif %}<h2>アカウントの作成</h2><p><a href="{% url 'signup' %}">新しい家庭の親アカウントを作る</a></p>
 {% if user.is_parent %}<p><a href="{% url 'invite_child' %}">この家庭に子どもを招待</a></p>{% endif %}{% endblock %}

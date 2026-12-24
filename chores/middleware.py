@@ -13,5 +13,8 @@ class EmailVerificationMiddleware:
         if (settings.VERIFY_EXISTING_EMAIL and request.user.is_authenticated
                 and request.user.needs_email_check and request.resolver_match.url_name not in
                 {"check_account_email", "confirm_email", "join", "logout", "login"}):
+            if request.resolver_match.url_name == "security" and (
+                    request.method == "GET" or request.POST.get("action") in {"email_start", "email_confirm", "later"}):
+                return None
             return redirect("check_account_email")
         return None

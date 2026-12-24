@@ -1,3 +1,3 @@
 {% extends 'chores/base.html' %}{% block title %}子どもとして参加{% endblock %}
-{% block content %}<section class="panel"><h1>子どもとして参加</h1><p>{{ parent.label }}さんの家庭から招待が届きました。参加すると、このアカウントで親モードと子モードを切り替えられます。</p>
+{% block content %}<section class="panel"><h1>子どもとして参加</h1><p>{{ family_label }}から招待が届きました。参加すると、このアカウントで親モードと子モードを切り替えられます。</p>
 <form method="post">{% csrf_token %}<button>この家庭に参加する</button></form></section>{% endblock %}

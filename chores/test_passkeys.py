@@ -86,3 +86,29 @@ class PasskeyTests(TestCase):
             self.assertNotContains(page, 'class="environment-label"')
         with override_settings(IS_TEST_ENVIRONMENT=True):
             self.assertContains(self.client.get(reverse("login")), "【テスト】")
+
+    def test_settings_back_cancels_setup_and_returns_to_account(self):
+        from cryptography.fernet import Fernet
+        url = reverse("security")
+        email_login(self, self.child)
+        page = self.client.get(url + "?from=account")
+        self.assertContains(page, "登録済み", count=1)
+        self.assertContains(page, "未登録", count=2)
+        self.assertContains(page, 'aria-label="パスキー認証を登録"')
+        with override_settings(MFA_ENCRYPTION_KEY=Fernet.generate_key()):
+            setup = self.client.post(url, {"action": "setup"})
+            self.assertContains(setup, "←")
+            self.assertContains(setup, "このスマホで手入力する")
+            self.assertRedirects(self.client.post(url, {"action": "later"}), reverse("family_modes"))
+            self.assertNotContains(self.client.get(url), "このスマホで手入力する")
+
+    def test_email_registration_stays_on_settings(self):
+        from .models import MailChallenge
+        url = reverse("security")
+        email_login(self, self.child)
+        Member.objects.filter(pk=self.child.pk).update(verified_email="")
+        MailChallenge.objects.filter(member=self.child).update(sent_at=None)
+        self.assertContains(self.client.get(url), 'aria-label="メール認証を登録"')
+        self.assertContains(self.client.post(url, {"action": "email_start"}), "コードを確認")
+        self.assertRedirects(self.client.post(url, {"action": "email_confirm", "code": mailed_code()}), url)
+        self.assertNotContains(self.client.get(url), 'aria-label="メール認証を登録"')

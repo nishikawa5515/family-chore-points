@@ -9,6 +9,7 @@ from .periods import payment_deadline
 
 
 class Household(models.Model):
+    name = models.CharField(max_length=80, blank=True, default="", db_default="")
     code = models.SlugField(unique=True)
 
 
