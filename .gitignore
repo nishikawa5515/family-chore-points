@@ -1,0 +1,16 @@
+.DS_Store
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+node_modules/
+.next/
+backups/
+private/
+pgdata/
+*.dump
+*.sqlite3
+*.log
+*.key
+*.pem
