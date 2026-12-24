@@ -144,13 +144,53 @@ class FamilyWorkflowTests(TestCase):
     def test_spacing_midnight_and_three_per_jst_day(self):
         child, other, _ = self.children
         start = datetime(2026, 4, 2, 23, tzinfo=JST)
-        for hours, expected_count in [(0, 1), (1, 1), (3.99, 1), (4, 2), (8, 3), (12, 4), (16, 4)]:
-            with patch.object(timezone, "now", return_value=start + timedelta(hours=hours)):
+        # 23:00 JST on day one. Day two's accepted submissions are at 03:00, 07:00, 11:00.
+        attempts = [
+            (timedelta(), 1), (timedelta(hours=1), 1),
+            (timedelta(hours=4, seconds=-1), 1), (timedelta(hours=4), 2),
+            (timedelta(hours=8), 3), (timedelta(hours=12), 4), (timedelta(hours=16), 4),
+            (timedelta(hours=25, seconds=-1), 4), (timedelta(hours=25), 5),
+        ]
+        for elapsed, expected_count in attempts:
+            with self.subTest(elapsed=elapsed), patch.object(timezone, "now", return_value=start + elapsed):
                 self.report(child)
                 self.assertEqual(Report.objects.filter(child=child).count(), expected_count)
         with patch.object(timezone, "now", return_value=start + timedelta(hours=16)):
             self.report(other)
             self.assertEqual(Report.objects.filter(child=other).count(), 1)
+
+    def test_withdrawn_and_returned_reports_do_not_use_a_daily_slot(self):
+        morning = datetime(2026, 4, 3, 7, tzinfo=JST)
+        for child, action, ending in [
+            (self.children[0], "withdraw", Report.End.WITHDRAWN),
+            (self.children[1], "return_report", Report.End.RETURNED),
+        ]:
+            with self.subTest(action=action):
+                records = Report.objects.filter(child=child, chore=self.task)
+                for hour in (0, 4, 8):
+                    with patch.object(timezone, "now", return_value=morning + timedelta(hours=hour)):
+                        self.report(child)
+                        if hour == 0:
+                            self.client.force_login(self.parent)
+                            self.client.post(reverse("approve", args=[records.get().pk]))
+                self.assertEqual(records.count(), 3)
+                with patch.object(timezone, "now", return_value=morning + timedelta(hours=12)):
+                    self.report(child)
+                    self.assertEqual(records.count(), 3)
+                    self.assertNotContains(self.client.get("/"), "完了を報告")
+                    latest = records.latest("pk")
+                    self.client.force_login(child if action == "withdraw" else self.parent)
+                    self.client.post(reverse(action, args=[latest.pk]), {"reason": "もう一度確認してね"})
+                    latest.refresh_from_db()
+                    self.assertEqual(latest.ending, ending)
+                    self.client.force_login(child)
+                    self.assertContains(self.client.get("/"), "完了を報告")
+                    self.report(child)
+                    self.assertEqual(records.count(), 4)
+                    self.assertEqual(records.filter(ending="").count(), 3)
+                with patch.object(timezone, "now", return_value=morning + timedelta(hours=16)):
+                    self.report(child)
+                    self.assertEqual(records.count(), 4)
 
     def test_return_withdraw_and_revoke_restore_reporting(self):
         child, sibling, _ = self.children
