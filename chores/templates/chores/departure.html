@@ -1,0 +1,4 @@
+{% extends 'chores/base.html' %}{% block title %}退会の確認{% endblock %}
+{% block content %}<section class="panel"><h1>{% if approve %}退会の承認{% else %}退会の申請{% endif %}</h1>
+<p>{% if approve %}{{ child.label }}さんから申請が届いています。承認すると、この家庭の子モードが終了します。{% else %}この家庭の親が承認すると退会が完了します。{% endif %}これまでの報告と精算履歴は保存されます。</p>
+<form method="post">{% csrf_token %}<button name="send" value="1">{% if sent %}コードを再送{% else %}本人確認のコードをメールで受け取る{% endif %}</button></form>{% if sent %}<form method="post" class="fields">{% csrf_token %}{{ form.as_p }}<button>{% if approve %}退会を承認する{% else %}退会を申請する{% endif %}</button></form>{% endif %}<p><a href="{% url 'family_modes' %}">戻る</a></p></section>{% endblock %}

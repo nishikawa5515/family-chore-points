@@ -14,7 +14,7 @@ from django.core.management import call_command
 from django.utils import timezone
 
 
-def seed_family(password):
+def seed_family():
     from chores.models import Award, Chore, Household, Member, Report, Settlement
     from chores.periods import period_of
     from chores.services import close_child_months
@@ -23,7 +23,7 @@ def seed_family(password):
     def demo_member(username, name, family, **fields):
         email = f"{username}@example.test"
         return Member.objects.create_user(username, email=email, verified_email=email, household=family,
-                                          password=password, first_name=name, **fields)
+                                          first_name=name, **fields)
 
     parent = demo_member("parent", "親", household, role="parent")
     current = period_of(timezone.now())
@@ -63,12 +63,13 @@ if __name__ == "__main__":
         settings.ROOT_URLCONF = "scripts.review_urls"
         settings.SESSION_COOKIE_NAME = f"review_session_{port}"
         settings.CSRF_COOKIE_NAME = f"review_csrf_{port}"
+        from cryptography.fernet import Fernet
+        settings.MFA_ENCRYPTION_KEY = Fernet.generate_key()
         django.setup()
         call_command("migrate", verbosity=0)
         call_command("collectstatic", interactive=False, verbosity=0)
-        password = secrets.token_urlsafe(9)
-        payout = seed_family(password)
+        payout = seed_family()
         print(f"支払い画面 http://127.0.0.1:{port}/settlements/{payout.pk}/paid/", flush=True)
-        print(f"親 parent@example.test ／ 子ども child@example.test ／ レビュー用パスワード {password}", flush=True)
+        print(f"親 parent@example.test ／ 子ども child@example.test ／ コードは「テストで送ったメール」で確認", flush=True)
         print("別の家庭：親 parent2@example.test ／ 子ども child2@example.test", flush=True)
         call_command("runserver", f"127.0.0.1:{port}", use_reloader=False)

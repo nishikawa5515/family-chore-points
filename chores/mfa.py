@@ -1,91 +1,120 @@
 from datetime import timedelta
+from uuid import uuid4
 
 import pyotp
 import segno
 from cryptography.fernet import Fernet
 from django import forms
 from django.conf import settings
+from django.contrib import messages
 from django.contrib.auth import login, logout
-from django.contrib.auth.views import LoginView
+from django.contrib.auth.backends import BaseBackend
+from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.shortcuts import redirect, render
+from django.urls import reverse
 from django.utils import timezone
-from django.utils.crypto import constant_time_compare
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.safestring import mark_safe
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods
 
-from .accounts import request_check
 from .db_scope import bind_household, set_local
-from .models import Member, ParentAuthenticator
+from .mailcodes import send_challenge, verify_challenge
+from .models import AccountAuthenticator, Member
 
 
-def expires_in(minutes):
-    return (timezone.now() + timedelta(minutes=minutes)).timestamp()
+class MailboxBackend(BaseBackend):
+    # Login is performed only by complete_login after proof of a registered factor.
+    def get_user(self, user_id):
+        return Member.objects.filter(pk=user_id, is_active=True, login_owner__isnull=True).first()
 
 
-def record_mailbox_proof(request, member):
-    request.session["mfa_mailbox"] = [member.pk, member.email.lower(), expires_in(15)]
-
-
-def has_mailbox_proof(request, member):
-    proof = request.session.get("mfa_mailbox")
-    return bool(proof and proof[:2] == [member.pk, member.email.lower()] and proof[2] > timezone.now().timestamp())
-
-
-def remember_session(request, remember):
-    request.session.set_expiry(timezone.now() + timedelta(days=30) if remember else 0)
-
-
-class FamilyLoginView(LoginView):
-    def form_valid(self, form):
-        request = self.request
-        member = form.get_user()
-        remember = form.cleaned_data["remember"]
-        if member.is_parent:
-            set_local("chores.actor", member.pk)
-            device = ParentAuthenticator.objects.filter(member=member).first()
-            if settings.PARENT_MFA_REQUIRED or (device and device.secret):
-                proof = request.session.get("mfa_mailbox")
-                destination = self.get_success_url()
-                request.session.flush()
-                if proof:
-                    request.session["mfa_mailbox"] = proof
-                request.session["mfa_pending"] = {
-                    "id": member.pk, "auth": member.get_session_auth_hash(), "until": expires_in(10),
-                    "remember": remember, "next": destination, "backend": member.backend,
-                    "version": str(device.version) if device else None,
-                }
-                request.session.set_expiry(600)
-                return redirect("second_factor")
-        response = super().form_valid(form)
-        remember_session(self.request, remember)
-        return response
-
-
-class ParentMFAMiddleware:
-    """Reject password-only parent sessions left over from before MFA activation."""
-    def __init__(self, get_response):
-        self.get_response = get_response
-
-    def __call__(self, request):
-        return self.get_response(request)
-
-    def process_view(self, request, view, args, kwargs):
-        if not request.user.is_authenticated or not request.user.is_parent:
-            return
-        device = ParentAuthenticator.objects.filter(member=request.user).exclude(secret=b"").first()
-        if (settings.PARENT_MFA_REQUIRED or device or request.session.get("mfa_verified")) and (
-            not device or request.session.get("mfa_verified") != str(device.version)
-        ):
-            logout(request)
-            return redirect("login")
+class LoginForm(forms.Form):
+    username = forms.EmailField(label="メールアドレス", max_length=254,
+                                widget=forms.EmailInput(attrs={"autocomplete": "username", "autofocus": True}))
+    method = forms.ChoiceField(label="ログイン方法", choices=[("email", "メールでコードを受け取る"),
+                                 ("app", "登録済みの認証アプリを使う")], initial="email", widget=forms.RadioSelect)
+    remember = forms.BooleanField(label="この端末でログインを記憶する（30日間）", required=False)
 
 
 class CodeForm(forms.Form):
-    code = forms.RegexField(label="認証アプリの6桁コード", regex=r"^[0-9]{6}$", max_length=6,
+    code = forms.RegexField(label="6桁のコード", regex=r"^[0-9]{6}$", max_length=6,
                            widget=forms.TextInput(attrs={"inputmode": "numeric", "autocomplete": "one-time-code"}))
+
+
+def now_plus(minutes):
+    return (timezone.now() + timedelta(minutes=minutes)).timestamp()
+
+
+@never_cache
+@require_http_methods(["GET", "POST"])
+@transaction.atomic
+def start_login(request):
+    form = LoginForm(request.POST if request.method == "POST" else None)
+    destination = request.POST.get("next") or request.GET.get("next") or reverse("home")
+    if not url_has_allowed_host_and_scheme(destination, {request.get_host()}, require_https=request.is_secure()):
+        destination = reverse("home")
+    if request.method == "POST" and form.is_valid():
+        email = form.cleaned_data["username"].lower()
+        bind_household("email", email)
+        member = Member.objects.filter(email__iexact=email, login_owner__isnull=True, is_active=True).first()
+        method = form.cleaned_data["method"]
+        previous = request.session.get("login_check", {})
+        request.session.flush()
+        pending = {"email": email, "method": method, "remember": form.cleaned_data["remember"], "next": destination,
+                   "until": now_plus(10), "id": None, "proofs": []}
+        if member:
+            set_local("chores.actor", member.pk)
+            device, _ = AccountAuthenticator.objects.get_or_create(member=member)
+            pending.update(id=member.pk, version=str(device.version))
+            if method == "email":
+                nonce = send_challenge(member, "login")
+                if (not nonce and previous.get("id") == member.pk and previous.get("email") == email
+                        and previous.get("version") == str(device.version)):
+                    nonce = previous.get("nonce")
+                pending["nonce"] = nonce
+        request.session["login_check"] = pending
+        request.session.set_expiry(600)
+        return redirect("second_factor")
+    return render(request, "chores/login.html", {"form": form, "next": destination})
+
+
+def check_totp(device, secret, code):
+    now = timezone.now()
+    if device.blocked_until and device.blocked_until > now:
+        return False
+    try:
+        step = pyotp.TOTP(secret).verify_and_get_timecode(code, for_time=now, valid_window=1)
+    except pyotp.OTPVerificationError:
+        step = -1
+    if step > device.last_step:
+        device.last_step, device.failures = step, 0
+        device.save(update_fields=["last_step", "failures"])
+        return True
+    device.failures += 1
+    if device.failures >= 5:
+        device.blocked_until = now + timedelta(minutes=5)
+        device.failures = 0
+    device.save(update_fields=["failures", "blocked_until"])
+    return False
+
+
+def complete_login(request, pending, member, device):
+    request.session.flush()
+    login(request, member, backend="chores.mfa.MailboxBackend")
+    request.session["verified_device"] = str(device.version)
+    request.session["login_proofs"] = pending["proofs"]
+    request.session["recent_login"] = now_plus(10)
+    request.session.set_expiry(timezone.now() + timedelta(days=30) if pending["remember"] else 0)
+    if not device.secret and not device.offered:
+        device.offered = True
+        device.save(update_fields=["offered"])
+        request.session["security_next"] = pending["next"]
+        return redirect("security")
+    return redirect(pending["next"])
 
 
 @never_cache
@@ -93,67 +122,119 @@ class CodeForm(forms.Form):
 @require_http_methods(["GET", "POST"])
 @transaction.atomic
 def second_factor(request):
-    pending = request.session.get("mfa_pending")
+    pending = request.session.get("login_check")
     if not pending or pending["until"] <= timezone.now().timestamp():
-        request.session.pop("mfa_pending", None)
+        request.session.pop("login_check", None)
         return redirect("login")
-    bind_household("member", pending["id"])
-    set_local("chores.actor", pending["id"])
-    member = Member.objects.select_for_update().filter(pk=pending["id"], role=Member.Role.PARENT, is_active=True).first()
-    if not member or not constant_time_compare(member.get_session_auth_hash(), pending["auth"]):
-        request.session.flush()
-        return redirect("login")
-    device, _ = ParentAuthenticator.objects.select_for_update().get_or_create(member=member)
-    if pending["version"] is not None and pending["version"] != str(device.version):
-        request.session.flush()
-        return redirect("login")
-    if pending["version"] is None:
-        pending["version"] = str(device.version)
-        request.session["mfa_pending"] = pending
-    enrolling = not device.secret
-    if enrolling and not has_mailbox_proof(request, member):
-        if request.method == "POST" and request.POST.get("send_mail") and member.email:
-            request_check(request, member)
-        return render(request, "chores/mfa_mail.html", {"email": member.email})
-    cipher = Fernet(settings.MFA_ENCRYPTION_KEY)
-    if enrolling:
-        if "mfa_setup" not in request.session:
-            request.session["mfa_setup"] = cipher.encrypt(pyotp.random_base32().encode()).decode()
-        encrypted = request.session["mfa_setup"].encode()
-    else:
-        encrypted = bytes(device.secret)
-    secret = cipher.decrypt(encrypted).decode()
-    totp = pyotp.TOTP(secret)
+    member = device = None
+    if pending["id"]:
+        bind_household("member", pending["id"])
+        set_local("chores.actor", pending["id"])
+        member = Member.objects.select_for_update().filter(pk=pending["id"], email__iexact=pending["email"],
+                                                           login_owner__isnull=True, is_active=True).first()
+        if member:
+            device = AccountAuthenticator.objects.select_for_update().filter(member=member, version=pending["version"]).first()
+    method = pending["method"]
+    if request.method == "POST" and request.POST.get("resend") and method == "email":
+        nonce = send_challenge(member, "login") if device else None
+        if nonce:
+            pending["nonce"] = nonce
+            request.session["login_check"] = pending
+        messages.info(request, "送信できる場合はメールが届きます。再送は1分に1回です。")
+        return redirect("second_factor")
     form = CodeForm(request.POST if request.method == "POST" else None)
-    if request.method == "POST" and form.is_valid():
-        now = timezone.now()
-        if device.blocked_until and now < device.blocked_until:
-            form.add_error("code", "しばらく待ってから再度お試しください。")
-        else:
-            try:
-                step = totp.verify_and_get_timecode(form.cleaned_data["code"], for_time=now, valid_window=1)
-            except pyotp.OTPVerificationError:
-                step = -1
-            if step > device.last_step:
+    if form.is_valid():
+        valid = False
+        if device and method == "email":
+            valid = verify_challenge(member, "login", pending.get("nonce"), form.cleaned_data["code"])
+        elif device and method == "app" and device.secret:
+            secret = Fernet(settings.MFA_ENCRYPTION_KEY).decrypt(bytes(device.secret)).decode()
+            valid = check_totp(device, secret, form.cleaned_data["code"])
+        if valid:
+            pending["proofs"].append(method)
+            if method == "email" and member.needs_email_check:
+                member.verified_email = member.email.lower()
+                member.save(update_fields=["verified_email"])
+            if device.require_both and len(set(pending["proofs"])) < 2:
+                pending["method"] = "app" if method == "email" else "email"
+                if pending["method"] == "email":
+                    pending["nonce"] = send_challenge(member, "login")
+                request.session["login_check"] = pending
+                return redirect("second_factor")
+            return complete_login(request, pending, member, device)
+        form.add_error("code", "コードを確認してください。期限切れ・使用済みのコードは使えません。")
+    return render(request, "chores/mfa.html", {"form": form, "method": method, "email": pending["email"]})
+
+
+class AccountSecurityMiddleware:
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        return self.get_response(request)
+
+    def process_view(self, request, view, args, kwargs):
+        if not request.user.is_authenticated:
+            return
+        device = AccountAuthenticator.objects.filter(member=request.user).first()
+        version = request.session.get("verified_device")
+        if (device or version) and (not device or str(device.version) != version or
+                (device.require_both and set(request.session.get("login_proofs", [])) != {"app", "email"})):
+            logout(request)
+            return redirect("login")
+
+
+@login_required
+@never_cache
+@sensitive_post_parameters("code")
+@require_http_methods(["GET", "POST"])
+@transaction.atomic
+def security(request):
+    # Configuring the authenticating account is allowed only in its own primary mode.
+    account = request.account
+    if request.user.pk != account.pk:
+        raise PermissionDenied
+    device = AccountAuthenticator.objects.select_for_update().get(member=account)
+    key = "authenticator_setup"
+    if request.session.get("recent_login", 0) < timezone.now().timestamp():
+        request.session.pop(key, None)
+    form = CodeForm(request.POST if "code" in request.POST else None)
+    action = request.POST.get("action")
+    if action == "later":
+        request.session.pop(key, None)
+        return redirect(request.session.pop("security_next", reverse("home")))
+    if request.method == "POST" and (action in ("setup", "policy") or form.is_bound):
+        if request.session.get("recent_login", 0) < timezone.now().timestamp():
+            return redirect(reverse("login") + "?next=" + reverse("security"))
+        if action == "setup" and not device.secret:
+            request.session[key] = Fernet(settings.MFA_ENCRYPTION_KEY).encrypt(pyotp.random_base32().encode()).decode()
+        elif action == "policy" and device.secret:
+            # Changing the two-step setting invalidates remembered sessions.
+            if device.require_both and set(request.session.get("login_proofs", [])) != {"app", "email"}:
+                return redirect("login")
+            device.require_both = request.POST.get("both") == "on"
+            device.version = uuid4()
+            device.save(update_fields=["require_both", "version"])
+            logout(request)
+            messages.info(request, "設定を保存しました。選んだ方法でログインしてください。")
+            return redirect("login")
+    context = {"device": device, "form": form}
+    if not device.secret and request.session.get(key):
+        encrypted = request.session[key].encode()
+        secret = Fernet(settings.MFA_ENCRYPTION_KEY).decrypt(encrypted).decode()
+        if form.is_valid():
+            if check_totp(device, secret, form.cleaned_data["code"]):
                 device.secret = encrypted
-                device.last_step = step
-                device.failures = 0
-                device.blocked_until = None
-                device.save(update_fields=["secret", "last_step", "failures", "blocked_until"])
-                request.session.flush()
-                login(request, member, backend=pending["backend"])
-                request.session["mfa_verified"] = str(device.version)
-                remember_session(request, pending["remember"])
-                return redirect(pending["next"])
-            device.failures += 1
-            if device.failures >= 5:
-                device.blocked_until = now + timedelta(minutes=5)
-                device.failures = 0
-            device.save(update_fields=["failures", "blocked_until"])
-            form.add_error("code", "コードを確認してください。使用済みの場合は次のコードを入力してください。")
-    context = {"form": form, "enrolling": enrolling}
-    if enrolling:
+                device.require_both = request.POST.get("both") == "on"
+                device.version = uuid4()
+                device.save(update_fields=["secret", "require_both", "version"])
+                request.session["verified_device"] = str(device.version)
+                request.session["login_proofs"] = ["app", "email"]
+                request.session.pop(key, None)
+                messages.success(request, "認証アプリを登録しました。")
+                return redirect(request.session.pop("security_next", reverse("home")))
+            form.add_error("code", "コードを確認してください。")
         issuer = "お手伝い通帳 テスト" if settings.IS_TEST_ENVIRONMENT else "お手伝い通帳"
-        uri = totp.provisioning_uri(member.email, issuer_name=issuer)
+        uri = pyotp.TOTP(secret).provisioning_uri(account.email, issuer_name=issuer)
         context.update(secret=secret, qr=mark_safe(segno.make_qr(uri).svg_inline(scale=3)))
-    return render(request, "chores/mfa.html", context)
+    return render(request, "chores/security.html", context)

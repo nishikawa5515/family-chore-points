@@ -1,0 +1,3 @@
+{% extends 'chores/base.html' %}{% block title %}家庭を作る{% endblock %}
+{% block content %}<section class="panel"><h1>家庭を作る</h1><p>親として登録するメールアドレスに6桁のコードを送ります。登録後に子どもを招待できます。</p>
+<form method="post" class="fields">{% csrf_token %}{{ form.as_p }}<button>確認メールを送る</button></form><p><a href="{% url 'login' %}">ログインに戻る</a></p></section>{% endblock %}

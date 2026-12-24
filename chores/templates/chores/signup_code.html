@@ -1,0 +1,3 @@
+{% extends 'chores/base.html' %}{% block title %}親の初回登録{% endblock %}
+{% block content %}<section class="panel"><h1>親の初回登録</h1><p>{{ email }} に届いた6桁のコードと、家族に表示する名前を入力してください。</p>
+<form method="post" class="fields">{% csrf_token %}{{ form.as_p }}<button>登録してログイン</button></form><p><a href="{% url 'signup' %}">コードを再送・アドレスを変更</a></p></section>{% endblock %}

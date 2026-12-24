@@ -106,7 +106,12 @@ def close_child_months(child_id):
     current = period_of(timezone.now())
     month = period_of(child.date_joined)
     existing = set(child.settlements.values_list("month", flat=True))
-    while month < current:
+    last_period = period_of(child.left_at) if child.left_at else None
+    if last_period:
+        # A parent may approve a pending report after the child's departure.
+        latest_award = Award.objects.filter(report__child=child).aggregate(latest=Max("month"))["latest"]
+        last_period = max(last_period, latest_award or last_period)
+    while month < current and (last_period is None or month <= last_period):
         if month not in existing:
             amount = Award.objects.filter(report__child=child, report__ending="", month=month).aggregate(
                 total=Sum("report__points", default=0)

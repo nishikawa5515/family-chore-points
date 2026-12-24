@@ -1,7 +1,5 @@
-from getpass import getpass
 from uuid import uuid4
 
-from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
 from django.db import IntegrityError
@@ -26,13 +24,9 @@ class Command(BaseCommand):
         member = Member(household=family, role=role, username="family-" + uuid4().hex, email=email.strip().lower(), first_name=name)
         if not member.email:
             raise CommandError("メールアドレスを入力してください。")
-        password = getpass("パスワード: ")
-        if password != getpass("もう一度: "):
-            raise CommandError("入力したパスワードが一致しません。")
-        member.set_password(password)
+        member.set_unusable_password()
         try:
             member.full_clean()
-            validate_password(password, member)
             member.save(force_insert=True)
         except (ValidationError, IntegrityError) as error:
             raise CommandError(str(error)) from error

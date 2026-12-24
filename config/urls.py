@@ -1,16 +1,22 @@
 from django.contrib.auth.views import LogoutView
 from django.urls import path
 
-from chores import accounts, mfa, views
+from chores import accounts, family, mfa, views
 from chores.models import Report
 
 urlpatterns = [
-    path("login/", mfa.FamilyLoginView.as_view(authentication_form=accounts.FamilyLoginForm, template_name="chores/login.html"), name="login"),
+    path("login/", mfa.start_login, name="login"),
+    path("signup/code/", accounts.signup_code, name="signup_code"),
+    path("signup/", accounts.signup, name="signup"),
+    path("family/modes/", family.modes, name="family_modes"),
+    path("family/leave/<int:pk>/", family.departure, name="request_leave"),
+    path("family/leave/<int:pk>/approve/", family.departure, {"approve": True}, name="approve_leave"),
     path("family/invite/", accounts.invite_child, name="invite_child"),
     path("family/verify/", accounts.check_account_email, name="check_account_email"),
     path("join/confirm/<str:token>/", accounts.confirm_email, name="confirm_email"),
     path("join/<str:token>/", accounts.join, name="join"),
     path("login/second-factor/", mfa.second_factor, name="second_factor"),
+    path("account/security/", mfa.security, name="security"),
     path("logout/", LogoutView.as_view(), name="logout"),
     path("", views.home, name="home"),
     path("history/", views.history, name="history"),

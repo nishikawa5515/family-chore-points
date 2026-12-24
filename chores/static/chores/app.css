@@ -53,7 +53,7 @@ button:hover, .button:hover { background: #173b2a; }
 .panel { max-width: 29rem; margin: 0 auto; padding: clamp(1.3rem,4vw,2.1rem); }
 .fields p { margin: 1rem 0; }
 .fields label { display: block; font-weight: 650; margin-bottom: .25rem; }
-.fields input:not([type=checkbox]):not([type=hidden]) { width: 100%; padding: .65rem; font-size: 1rem; border-radius: 6px; border: 1px solid #86958a; }
+.fields input:not([type=checkbox]):not([type=radio]):not([type=hidden]) { width: 100%; padding: .65rem; font-size: 1rem; border-radius: 6px; border: 1px solid #86958a; }
 .fields p:has([type=checkbox]) { display: flex; align-items: center; gap: .5rem; }
 .fields .errorlist { color: #8e351f; }
 .notice { padding: .75rem 1rem; background: #e6efdf; border-radius: 8px; margin-bottom: 1rem; }
@@ -87,3 +87,6 @@ button, .button, .outline { min-height: 48px; }
 .setup-qr { margin: 1rem 0; }
 .setup-qr svg { display: block; max-width: 100%; height: auto; background: white; }
 .setup-key { display: block; overflow-wrap: anywhere; margin: .5rem 0; }
+
+.fields fieldset { border: 0; padding: 0; margin: 1rem 0; }
+.tabs { overflow-x: auto; }
