@@ -1,9 +1,12 @@
 {% extends 'chores/base.html' %}{% block title %}ログイン{% endblock %}
 {% block content %}<section class="panel login">{% if user.is_authenticated %}<a class="button quiet settings-back" href="{% url 'family_modes' %}">← 戻る</a>{% endif %}<h1>ログイン</h1>
-<form method="post" class="fields">{% csrf_token %}{{ form.non_field_errors }}{{ form.method.errors }}
+<form method="post" class="fields">{% csrf_token %}{{ form.non_field_errors }}
 <p>{{ form.username.label_tag }}{{ form.username }}{{ form.username.errors }}</p>
+<fieldset class="login-methods"><legend>ログイン方法</legend>{{ form.method.errors }}
+{% for choice in form.method %}
+{% if forloop.first %}<p class="method-group">初めての方・ほかの方法が使えない方</p>{% elif forloop.counter == 2 %}<p class="method-group">パスキー・認証アプリを設定した方</p>{% endif %}
+<label class="login-method" for="{{ choice.id_for_label }}">{{ choice.tag }}<span>{{ choice.choice_label }}</span></label>
+{% endfor %}</fieldset>
 <p>{{ form.remember }}{{ form.remember.label_tag }}</p><input type="hidden" name="next" value="{{ next }}">
-<div class="login-options"><button name="method" value="passkey">パスキーでログイン</button>
-<button class="outline" name="method" value="app">認証アプリのコードでログイン</button></div>
-<details class="recovery"><summary>初回・どちらも使えない場合</summary><p>登録したメールアドレスで確認コードを受け取れます。</p><button class="quiet" name="method" value="email">メールでコードを受け取る</button></details>
+<button class="login-next">次へ</button>
 </form><p><a href="{% url 'signup' %}">新しい家庭の親として登録</a></p></section>{% endblock %}

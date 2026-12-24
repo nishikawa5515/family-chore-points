@@ -111,3 +111,33 @@ class AccountLoginTests(TestCase):
         self.assertEqual(len(mail.outbox), 0)
         self.client.post(reverse("second_factor"), {"code": "123456"})
         self.assertNotIn("_auth_user_id", self.client.session)
+
+    def test_changing_method_keeps_the_address_and_invitation_destination(self):
+        login_url = reverse("login")
+        check_url = reverse("second_factor")
+        destination = reverse("family_modes")
+        for method in ("passkey", "app"):
+            self.client.post(login_url, {"username": self.parent.email, "method": method, "remember": "on",
+                                         "next": destination})
+            self.assertContains(self.client.get(check_url), "ログイン方法を選び直す")
+            form_page = self.client.get(login_url)
+            self.assertEqual(form_page.context["form"]["username"].value(), self.parent.email)
+            self.assertTrue(form_page.context["form"]["remember"].value())
+            self.assertEqual(form_page.context["next"], destination)
+            self.assertNotIn(self.parent.email, form_page.wsgi_request.get_full_path())
+        self.assertEqual(len(mail.outbox), 0)
+        self.client.post(login_url, {"username": self.parent.email, "method": "email", "remember": "on",
+                                     "next": destination})
+        self.assertEqual(mail.outbox[-1].to, [self.parent.email])
+        self.assertEqual(self.client.session["login_check"]["proofs"], [])
+        self.assertEqual(self.client.post(check_url, {"code": mailed_code()}).status_code, 302)
+        self.assertEqual(self.client.session["_auth_user_id"], str(self.parent.pk))
+        self.assertFalse(self.client.get(login_url).context["form"]["username"].value())
+
+
+    def test_valid_email_code_survives_method_change_during_resend_cooldown(self):
+        for method in ("email", "passkey", "email"):
+            self.client.post(reverse("login"), {"username": self.parent.email, "method": method})
+        self.assertEqual(len(mail.outbox), 1)
+        self.client.post(reverse("second_factor"), {"code": mailed_code()})
+        self.assertEqual(self.client.session["_auth_user_id"], str(self.parent.pk))
