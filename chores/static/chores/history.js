@@ -32,12 +32,21 @@
     }
   }
 
-  form.addEventListener("change", () => {
+  function applySelection() {
     const url = new URL(form.action);
     url.search = new URLSearchParams(new FormData(form));
     history.pushState(null, "", url);
     update(url);
-  });
+  }
+
+  form.addEventListener("change", applySelection);
   window.addEventListener("popstate", () => update(new URL(location.href)));
   form.querySelector('button[type="submit"]').remove();
+
+  // A visitor can select a filter while the deferred script is downloading.
+  const changed = Array.from(form.querySelectorAll("select")).some(select => {
+    const initial = Array.from(select.options).find(option => option.defaultSelected) || select.options[0];
+    return select.value !== initial.value;
+  });
+  if (changed) applySelection();
 })();
