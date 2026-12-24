@@ -1,4 +1,18 @@
-{% extends 'chores/base.html' %}{% block title %}支払いの確認{% endblock %}
-{% block content %}<section class="panel"><h1>支払いの確認</h1>
-<p>{{ settlement.month|date:"Y年n月" }}分</p><h2>{{ settlement.child.label }}さんに {{ settlement.amount }} 円</h2>
-<p>この金額を渡しましたか？</p><form method="post" class="actions">{% csrf_token %}<button>支払い済みにする</button><a href="{% url 'settlements' %}">戻る</a></form></section>{% endblock %}
+{% extends 'chores/base.html' %}
+{% block title %}支払いの確認{% endblock %}
+{% block content %}
+<section class="panel payment" aria-labelledby="payment-title">
+  <p class="eyebrow">{{ settlement.month|date:"Y年n月" }}分の精算</p>
+  <h1 id="payment-title">支払いの確認</h1>
+  <dl class="receipt">
+    <div><dt>渡す相手</dt><dd>{{ settlement.child.label }}さん</dd></div>
+    <div><dt>渡す金額</dt><dd class="amount">{{ settlement.amount }}<small>円</small></dd></div>
+  </dl>
+  <p>この金額を渡しましたか？</p>
+  <form method="post" class="actions">
+    {% csrf_token %}
+    <button type="submit">支払い済みにする</button>
+    <a href="{% url 'settlements' %}">精算一覧に戻る</a>
+  </form>
+</section>
+{% endblock %}

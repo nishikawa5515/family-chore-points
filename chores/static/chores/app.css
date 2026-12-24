@@ -64,3 +64,17 @@ button:hover, .button:hover { background: #173b2a; }
 .list + .summary { margin-top: 1.5rem; }
 .next-time { text-align: right; color: var(--muted); font-size: .82rem; flex-shrink: 0; }
 button, .button, .outline { min-height: 48px; }
+
+.payment .receipt { margin: 0 0 1.5rem; padding: 0 1rem; background: #f0f3ea; border-radius: 10px; }
+.receipt > div { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; padding: .85rem 0; }
+.receipt > div + div { border-top: 1px solid var(--line); }
+.receipt dt { flex-shrink: 0; font-size: .88rem; color: var(--muted); }
+.receipt dd { margin: 0; text-align: right; font-weight: 700; overflow-wrap: anywhere; }
+.receipt .amount { font-size: clamp(1.5rem, 6vw, 2rem); line-height: 1.25; font-variant-numeric: tabular-nums; }
+.receipt small { font-size: .9rem; margin-left: .3rem; }
+.payment .actions { flex-wrap: wrap; margin-top: .8rem; }
+.payment .actions a { display: inline-flex; min-height: 48px; align-items: center; }
+@media (max-width: 440px) {
+  .payment .actions { flex-direction: column; gap: .2rem; }
+  .payment button { width: 100%; }
+}

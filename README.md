@@ -9,6 +9,10 @@
 
 [設計と画面の仕様](docs/design.md)
 
+## 画面レビュー
+
+テンプレートはDjangoがログイン情報とDBの値を埋め込んでからブラウザーに返します。見た目だけ確認する場合は[支払い確認画面の実例](docs/payment-preview.jpg)を開いてください。操作する場合は、以下の仮想環境と依存パッケージを用意し、`.venv/bin/python scripts/preview.py` を実行します。表示されたURLとログイン情報で、架空のデータを使った親・子どもの画面を試せます。終了はCtrl+Cです。
+
 ## 手元で起動
 
 Python 3.13を想定しています。開発モードではSQLiteを使用します。
@@ -30,7 +34,9 @@ python manage.py runserver
 
 ## 軽量VMで動かす
 
-同じVMにPostgreSQLとWebアプリを置きます。アプリ用DBとその所有ユーザーを用意し、.env.example を .env にコピーして認証情報とドメインを設定してください。DJANGO_SECRET_KEY には新しいランダムな値を指定します。以下はアプリのディレクトリで実行します。
+家族のスマホ → 自宅VMのHTTPS → 同じVMのGunicorn／Django・WhiteNoise → 同じVMのPostgreSQL、という経路です。ログイン、セッション、ポイント履歴、画像、CSS、JavaScript、PWAのマニフェストはすべて自宅VMが提供します。GitHubはソースコードの保管先です。
+
+独自ドメインのAレコードを自宅の固定IPv4に向け、既存のHTTPS公開経路からこのVMに接続します。PostgreSQLはループバックで待ち受けます。アプリ用DBとその所有ユーザーを用意し、.env.example を .env にコピーして認証情報とドメインを設定してください。DJANGO_SECRET_KEY には新しいランダムな値を指定します。以下はアプリのディレクトリで実行します。
 
 ```sh
 chmod 600 .env
@@ -43,7 +49,7 @@ set +a
 .venv/bin/gunicorn --bind 127.0.0.1:8000 config.wsgi:application
 ```
 
-アカウントの作成方法は開発時と共通です。既存のHTTPSリバースプロキシからこのアドレスに接続し、元のHostを渡し、X-Forwarded-Protoをプロキシ側でhttpsに上書きします。GunicornはVMのサービスとして起動します。
+アカウントの作成方法は開発時と共通です。既存のHTTPSリバースプロキシからこのアドレスに接続し、元のHostを渡し、X-Forwarded-Protoをプロキシ側でhttpsに上書きします。GunicornはVMのサービスとして起動します。[同じVMに置くNginxの設定例](deploy/nginx.conf.example)では、ページと静的ファイルを同じドメインから配信します。既存のドメイン名と証明書パスに合わせてください。
 
 ## 締め処理とテスト
 

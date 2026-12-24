@@ -1,0 +1,22 @@
+# Replace the example host and certificate paths with those used on the home VM.
+server {
+    listen 80;
+    server_name points.example.org;
+    return 301 https://points.example.org$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    server_name points.example.org;
+    ssl_certificate /etc/letsencrypt/live/points.example.org/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/points.example.org/privkey.pem;
+
+    add_header Content-Security-Policy "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'" always;
+
+    # Gunicorn serves Django pages and WhiteNoise serves collected static assets.
+    location / {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
