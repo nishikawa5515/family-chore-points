@@ -21,3 +21,4 @@ GRANT SELECT, INSERT, UPDATE (digest, sent_at, failures, blocked_until) ON chore
 GRANT SELECT, INSERT, UPDATE (sign_count) ON chores_passkey TO :"web_role";
 GRANT SELECT, INSERT, DELETE ON chores_passkeychallenge TO :"web_role";
 GRANT EXECUTE ON FUNCTION public.save_family_profile(text,text) TO :"web_role";
+GRANT EXECUTE ON FUNCTION public.link_child_signup(uuid,text,text,text) TO :"web_role";

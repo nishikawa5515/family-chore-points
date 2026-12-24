@@ -60,7 +60,7 @@ class PasskeyTests(TestCase):
         page = self.client.get(url)
         self.assertTrue(page.context["has_passkey"])
         self.assertFalse(page.context["has_app"])
-        self.assertContains(page, "新しい家庭の親アカウントを作る")
+        self.assertContains(page, "新しい家庭を作成する")
         self.assertEqual(self.client.post(reverse("register_passkey")).status_code, 403)
         self.client.logout()
         email_login(self, self.parent)
@@ -101,6 +101,21 @@ class PasskeyTests(TestCase):
             self.assertContains(setup, "このスマホで手入力する")
             self.assertRedirects(self.client.post(url, {"action": "later"}), reverse("family_modes"))
             self.assertNotContains(self.client.get(url), "このスマホで手入力する")
+
+    def test_methods_can_be_registered_directly_on_account(self):
+        from cryptography.fernet import Fernet
+        import pyotp
+        email_login(self, self.child)
+        url = reverse("family_modes")
+        page = self.client.get(url)
+        self.assertContains(page, "登録する", count=2)
+        self.assertNotContains(page, "ログイン方法の設定")
+        with override_settings(MFA_ENCRYPTION_KEY=Fernet.generate_key()):
+            setup = self.client.post(url, {"action": "setup"})
+            self.assertContains(setup, "家庭の作成")
+            code = pyotp.TOTP(setup.context["secret"]).now()
+            self.assertRedirects(self.client.post(url, {"code": code}), url)
+        self.assertContains(self.client.get(url), "登録する", count=1)
 
     def test_email_registration_stays_on_settings(self):
         from .models import MailChallenge

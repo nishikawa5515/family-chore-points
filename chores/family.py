@@ -123,7 +123,9 @@ def accept_child_mode(request, invite):
 
 @login_required
 @never_cache
+@sensitive_post_parameters("code")
 @require_http_methods(["GET", "POST"])
+@transaction.atomic
 def modes(request):
     account = request.account
     set_local("chores.actor", account.pk)
@@ -143,7 +145,7 @@ def modes(request):
             save_family_profile(request.user, profile_form.cleaned_data["display_name"], profile_form.cleaned_data.get("family_name"))
             messages.success(request, "この家庭の設定を保存しました。")
             return redirect("family_modes")
-    elif request.method == "POST":
+    elif request.method == "POST" and "member" in request.POST:
         selected = request.POST.get("member")
         if selected == str(account.pk):
             request.session.pop("child_mode", None)
@@ -155,9 +157,15 @@ def modes(request):
         return redirect("home")
     pending = (Member.objects.filter(household_id=request.user.household_id, role="child", is_active=True,
                                      leave_requested_at__isnull=False) if request.user.is_parent else [])
-    return render(request, "chores/family_modes.html", {"account": account, "choices": choices, "pending": pending,
-                                                        "own_family_name": own_family_name, "profile_form": profile_form,
-                                                        "has_app": has_app, "has_passkey": has_passkey})
+    context = {"account": account, "choices": choices, "pending": pending, "own_family_name": own_family_name,
+               "profile_form": profile_form, "has_app": has_app, "has_passkey": has_passkey,
+               "email_registered": bool(account.email and not account.needs_email_check)}
+    if request.user.pk == account.pk and request.session.get("verified_device") and not editing:
+        from .mfa import security_controls
+        return security_controls(request, account_context=context)
+    if request.method == "POST" and not editing:
+        raise PermissionDenied
+    return render(request, "chores/family_modes.html", context)
 
 
 class ConfirmationCode(forms.Form):

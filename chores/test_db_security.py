@@ -143,6 +143,35 @@ class WebRoleTests(TestCase):
         self.assertRedirects(self.client.post(approve_url, {"code": code}), reverse("family_modes"))
         self.assertFalse(Member.objects.get(pk=child_pk).is_active)
 
+    def test_child_creates_home_without_losing_existing_membership_or_passkey(self):
+        from .models import Passkey
+        from .test_mfa import mailed_code
+
+        self.login(self.child)
+        Passkey.objects.create(device_id=self.child.pk, credential_id="child-test-key", public_key=b"sample",
+                               sign_count=4, user_handle=uuid4())
+        signup = reverse("signup")
+        self.assertContains(self.client.get(signup), self.child.email)
+        self.client.post(signup, {"email": self.child.email.upper()})
+        self.assertIn("親登録コード", mail.outbox[-1].subject)
+        code = mailed_code()
+        form = {"name": "新しい家庭の親", "family_name": "自分の家", "code": code}
+        confirm = reverse("signup_code")
+        self.assertEqual(self.client.post(confirm, {**form, "code": "999999" if code != "999999" else "000000"}).status_code, 200)
+        self.assertRedirects(self.client.post(confirm, form), reverse("home"))
+        parent = Member.objects.get(email=self.child.email)
+        self.assertNotEqual(parent.household_id, self.home.pk)
+        self.assertTrue(parent.is_parent)
+        self.assertEqual(Passkey.objects.get(pk="child-test-key").device_id, parent.pk)
+        modes = reverse("family_modes")
+        self.assertRedirects(self.client.post(modes, {"member": self.child.pk}), reverse("home"))
+        self.assertEqual(self.client.get(reverse("invite_child")).status_code, 403)
+        self.assertEqual(Settlement.objects.get(pk=self.payment.pk).child_id, self.child.pk)
+        self.assertContains(self.client.get("/"), self.task.name)
+        self.assertNotContains(self.client.get("/"), self.foreign.name)
+        self.assertContains(self.client.post(signup, {"email": self.child.email}), "すでに家庭を作成")
+        self.assertRedirects(self.client.post(confirm, form), signup)
+
     def test_passkey_rows_are_scoped_to_the_active_identity(self):
         from .models import AccountAuthenticator, Passkey
         from .passkeys import consume, new_challenge

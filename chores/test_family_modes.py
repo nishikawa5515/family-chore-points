@@ -38,6 +38,29 @@ class FamilyModeTests(TestCase):
         self.assertNotIn(parent.household_id, [p.household_id for p in self.parents])
         self.assertRedirects(self.client.post(path, {"name": "again", "code": code}), reverse("signup"))
 
+    def test_child_signup_code_is_bound_to_the_logged_in_owner(self):
+        from django.test import Client
+        from .test_mfa import email_login, mailed_code
+        address = "child@example.test"
+        child = Member.objects.create_user("child", email=address, household=self.parents[0].household)
+        email_login(self, child)
+        self.client.post(reverse("signup"), {"email": address})
+        code = mailed_code()
+        count = len(mail.outbox)
+        other = Client()
+        for account in (None, self.parents[1]):
+            if account:
+                other.force_login(account)
+            other.post(reverse("signup"), {"email": address})
+            other.post(reverse("signup_code"), {"name": "other", "code": code})
+            self.assertEqual(len(mail.outbox), count)
+        self.assertFalse(Member.objects.get(pk=child.pk).is_parent)
+        self.client.post(reverse("signup_code"), {"name": "new parent", "code": code})
+        child.refresh_from_db()
+        self.assertEqual(child.login_owner.email, address)
+        self.assertEqual(child.household_id, self.parents[0].household_id)
+        self.assertNotEqual(child.login_owner.household_id, child.household_id)
+
     def test_invitation_needs_correct_account_and_is_consumed(self):
         host, guest, unrelated = self.parents
         self.client.force_login(host)

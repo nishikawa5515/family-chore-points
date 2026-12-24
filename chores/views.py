@@ -68,10 +68,24 @@ def home(request):
     return render(request, "chores/home.html", context)
 
 
+HISTORY_STATES = {"approved": "承認済み", "pending": "未承認", **dict(Report.End.choices)}
+
+
 @login_required
 def history(request):
-    return render(request, "chores/history.html", {"records": page(request, family_reports(request.user)),
-                                                "current_period": period_of(timezone.now())})
+    reports = family_reports(request.user)
+    status = request.GET.get("status", "")
+    if status in ("approved", "pending"):
+        reports = reports.filter(ending="", award__isnull=status == "pending")
+    elif status in Report.End.values:
+        reports = reports.filter(ending=status)
+    else:
+        status = ""
+    oldest_first = request.GET.get("order") == "oldest"
+    if oldest_first:
+        reports = reports.order_by("reported_at", "pk")
+    return render(request, "chores/history.html", {"records": page(request, reports), "status": status,
+                  "states": HISTORY_STATES, "oldest_first": oldest_first, "current_period": period_of(timezone.now())})
 
 
 @login_required

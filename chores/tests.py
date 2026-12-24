@@ -90,6 +90,30 @@ class FamilyWorkflowTests(TestCase):
             self.assertEqual((payout.amount, payout.paid_by, payout.paid_at), (20, self.parent, self.next_period))
             self.assertContains(self.client.get(reverse("history")), "花に水をやる")
 
+    def test_history_filters_use_current_status_and_preserve_order_across_pages(self):
+        child = self.children[0]
+        self.client.force_login(child)
+        url = reverse("history")
+        for status in ("approved", "withdrawn", "returned", "revoked", "pending"):
+            report = Report.objects.create(child=child, chore=self.task, name=status, reported_at=self.start,
+                        points=10, submission=uuid4(), ending=status if status in Report.End.values else "")
+            if status in ("approved", "revoked"):
+                Award.objects.create(report=report, parent=self.parent, approved_at=self.start, month=self.start.date())
+        for status in ("approved", "withdrawn", "returned", "revoked", "pending"):
+            records = self.client.get(url, {"status": status}).context["records"]
+            self.assertEqual([r.name for r in records], [status])
+        for n in range(26):
+            Report.objects.create(child=child, chore=self.task, name=str(n), points=10, submission=uuid4(),
+                                  reported_at=self.start + timedelta(days=n+1))
+        Report.objects.create(child=self.children[1], chore=self.task, name="sibling", points=10, submission=uuid4())
+        options = {"status": "pending", "order": "oldest"}
+        first = self.client.get(url, options)
+        self.assertContains(first, "status=pending&amp;order=oldest&amp;page=2")
+        self.assertEqual(first.context["records"][0].name, "pending")
+        last = self.client.get(url, {**options, "page": 2}).context["records"]
+        self.assertEqual([r.name for r in last], ["24", "25"])
+        self.assertEqual(self.client.get(url).context["records"][0].name, "25")
+
     def test_pending_crosses_jst_month_boundary(self):
         with patch("django.utils.timezone.now", return_value=self.march_end):
             self.report(self.children[0])

@@ -21,7 +21,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from .db_scope import bind_household, household_for, set_local
-from .models import Household, Invitation, Member, ParentSignup
+from .models import AccountAuthenticator, Household, Invitation, MailChallenge, Member, ParentSignup, Passkey, PasskeyChallenge
 from .views import require_parent
 
 INVITE_SALT = "chores.family-invitation"
@@ -280,18 +280,41 @@ def signup_digest(nonce, code):
     return salted_hmac("chores.signup-code", str(nonce) + code, algorithm="sha256").hexdigest()
 
 
+def create_linked_parent(child, member, ticket):
+    # The original child profile owns all of its reports and settlements.
+    if connection.vendor == "postgresql":
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT public.link_child_signup(%s,%s,%s,%s)",
+                           [ticket.nonce, member.username, member.password, member.first_name])
+            return Member.objects.get(pk=cursor.fetchone()[0])
+    Member.objects.filter(pk=child.pk).update(email="", verified_email="", verification_sent_at=None)
+    member.save()
+    Member.objects.filter(pk=child.pk).update(login_owner=member)
+    PasskeyChallenge.objects.filter(device_id=child.pk).delete()
+    MailChallenge.objects.filter(member=child).delete()
+    AccountAuthenticator.objects.filter(member=child).update(member_id=member.pk)
+    Passkey.objects.filter(device_id=child.pk).update(device_id=member.pk)
+    return member
+
+
 @never_cache
 @require_http_methods(["GET", "POST"])
 @transaction.atomic
 def signup(request):
-    form = SignupForm(request.POST if request.method == "POST" else None)
+    account = getattr(request, "account", None)
+    child_email = account.email if account and not account.is_parent else ""
+    form = SignupForm(request.POST if request.method == "POST" else None, initial={"email": child_email})
     if form.is_valid():
         email = form.cleaned_data["email"].lower()
         set_local("chores.signup_email", email)
         lock_registration(email)
         previous = request.session.get("parent_signup", {})
         browser_nonce = previous.get("nonce") if previous.get("email") == email else None
-        if registered_family(email) is None and settings.INVITE_EMAIL_ENABLED:
+        own_email = account is not None and account.email.lower() == email
+        if own_email and account.is_parent:
+            form.add_error("email", "このアドレスではすでに家庭を作成しています。アカウント画面で親モードを選べます。")
+            return render(request, "chores/signup.html", {"form": form})
+        if (own_email or registered_family(email) is None) and settings.INVITE_EMAIL_ENABLED:
             ticket, _ = ParentSignup.objects.select_for_update().get_or_create(email=email)
             now = timezone.now()
             if (not ticket.blocked_until or ticket.blocked_until <= now) and (
@@ -310,7 +333,11 @@ def signup(request):
                     ticket.verification_sent_at = now
                     ticket.save(update_fields=["nonce", "verification_sent_at", "code_digest"])
                     browser_nonce = str(nonce)
-        request.session["parent_signup"] = {"email": email, "nonce": browser_nonce}
+        if own_email and not browser_nonce:
+            form.add_error(None, "確認コードを送れませんでした。少し時間をおいて、もう一度お試しください。")
+            return render(request, "chores/signup.html", {"form": form})
+        request.session["parent_signup"] = {"email": email, "nonce": browser_nonce,
+                                            "child_id": account.pk if own_email else None}
         return redirect("signup_code")
     return render(request, "chores/signup.html", {"form": form})
 
@@ -321,7 +348,6 @@ def signup(request):
 @transaction.atomic
 def signup_code(request):
     from .mfa import complete_login
-    from .models import AccountAuthenticator
     pending = request.session.get("parent_signup")
     if not pending:
         return redirect("signup")
@@ -335,20 +361,37 @@ def signup_code(request):
         if (ticket and ticket.verification_sent_at and now - ticket.verification_sent_at < timedelta(minutes=5)
                 and (not ticket.blocked_until or now >= ticket.blocked_until)):
             if constant_time_compare(ticket.code_digest, signup_digest(ticket.nonce, form.cleaned_data["code"])):
-                if registered_family(email) is not None:
+                child = None
+                proofs = ["email"]
+                if pending.get("child_id"):
+                    account = getattr(request, "account", None)
+                    if not account or account.pk != pending["child_id"]:
+                        return redirect("signup")
+                    child = Member.objects.select_for_update().filter(pk=account.pk, email__iexact=email, role="child",
+                        is_active=True, login_owner__isnull=True, is_superuser=False, is_staff=False).first()
+                    device = AccountAuthenticator.objects.select_for_update().filter(member=child).first()
+                    from .mfa import two_steps_complete
+                    proofs = sorted(set(request.session.get("login_proofs", [])) | {"email"})
+                    if (not child or not device or str(device.version) != request.session.get("verified_device")
+                            or (device.require_both and not two_steps_complete(proofs))):
+                        return redirect("login")
+                elif registered_family(email) is not None:
                     return redirect("login")
                 member = Member(username="family-" + uuid4().hex, role=Member.Role.PARENT, email=email, verified_email=email,
                                 first_name=form.cleaned_data["name"], household_id=new_signup_household(ticket))
                 member.set_unusable_password()
-                member.save()
+                if child:
+                    member = create_linked_parent(child, member, ticket)
+                else:
+                    member.save()
                 Invitation.objects.get(nonce=ticket.nonce).delete()
                 ticket.delete()
                 set_local("chores.actor", member.pk)
                 if form.cleaned_data["family_name"]:
                     from .family import save_family_profile
                     save_family_profile(member, member.first_name, form.cleaned_data["family_name"])
-                device = AccountAuthenticator.objects.create(member=member)
-                return complete_login(request, {"proofs": ["email"], "remember": form.cleaned_data["remember"],
+                device, _ = AccountAuthenticator.objects.get_or_create(member=member)
+                return complete_login(request, {"proofs": proofs, "remember": form.cleaned_data["remember"],
                                                 "next": reverse("home")}, member, device)
             ticket.failures += 1
             if ticket.failures >= 5:
