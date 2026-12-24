@@ -13,3 +13,4 @@ GRANT SELECT, INSERT, UPDATE (paid_at, paid_by_id) ON chores_settlement TO :"web
 GRANT SELECT, INSERT, UPDATE, DELETE ON django_session TO :"web_role";
 GRANT USAGE ON SEQUENCE chores_member_id_seq, chores_invitation_id_seq, chores_chore_id_seq,
     chores_report_id_seq, chores_award_id_seq, chores_settlement_id_seq TO :"web_role";
+GRANT SELECT, INSERT, UPDATE (secret, last_step, failures, blocked_until) ON chores_parentauthenticator TO :"web_role";

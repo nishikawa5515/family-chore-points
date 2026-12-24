@@ -1,0 +1,4 @@
+{% extends 'chores/base.html' %}{% block title %}認証アプリの初回登録{% endblock %}
+{% block content %}<section class="panel"><h1>登録前のメール確認</h1>
+<p>親の認証アプリを登録します。{{ email }} に届いたリンクを開いて、メールアドレスを確認してください。</p>
+<form method="post" class="actions">{% csrf_token %}<button name="send_mail" value="1">確認メールを送る</button></form></section>{% endblock %}

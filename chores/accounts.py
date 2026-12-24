@@ -35,6 +35,8 @@ class FamilyLoginForm(forms.Form):
     password = forms.CharField(label="パスワード", strip=False,
                                widget=forms.PasswordInput(attrs={"autocomplete": "current-password"}))
 
+    remember = forms.BooleanField(label="この端末でログインを記憶する（30日間）", required=False)
+
     def __init__(self, request=None, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.request = request
@@ -120,7 +122,7 @@ def send_check(request, target):
     token = signing.dumps([kind, identity, now.isoformat(), email_fingerprint(target.email)], salt=CHECK_SALT)
     link = request.build_absolute_uri(reverse("confirm_email", args=[token]))
     sent = send_mail(
-        "お手伝い通帳のメールアドレス確認",
+        ("【テスト】" if settings.IS_TEST_ENVIRONMENT else "") + "お手伝い通帳のメールアドレス確認",
         f"お手伝い通帳でこのメールアドレスを使うには、30分以内に次のリンクを開いてください。\n\n{link}"
         "\n\n心当たりがない場合は、このメールを破棄してください。",
         settings.DEFAULT_FROM_EMAIL, [target.email],
@@ -238,6 +240,11 @@ def confirm_email(request, token):
                 target.verified_email = target.email.lower()
                 target.verification_sent_at = None
                 target.save(update_fields=["verified_email", "verification_sent_at"])
+                if target.is_parent and settings.PARENT_MFA_REQUIRED:
+                    from .mfa import record_mailbox_proof
+                    record_mailbox_proof(request, target)
+                    if request.session.get("mfa_pending", {}).get("id") == target.pk:
+                        return redirect("second_factor")
                 messages.success(request, "メールアドレスを確認しました。")
                 return redirect("home" if request.user.pk == target.pk else "login")
             return render(request, "chores/confirm_email.html", {"email": target.email})
@@ -248,6 +255,9 @@ def confirm_email(request, token):
             member.first_name = form.cleaned_data["name"]
             form.save()
             target.delete()
+            if member.is_parent and settings.PARENT_MFA_REQUIRED:
+                from .mfa import record_mailbox_proof
+                record_mailbox_proof(request, member)
             messages.success(request, "メールアドレスを確認して登録しました。ログインしてください。")
             return redirect("login")
         return render(request, "chores/join.html", {"form": form, "invite": target})

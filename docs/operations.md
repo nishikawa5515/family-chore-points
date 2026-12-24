@@ -46,3 +46,11 @@ python manage.py invite_parent parent@example.org --household family-02
 従来の登録済みアカウントも、メールアドレスがある場合は初回の利用時に本人確認を行います。認証メールを別の端末で開いた場合は、確認後、元の端末でホームを開いてください。ログインにはメールアドレスとパスワードを使います。メールアドレスは大文字・小文字を区別せず、1アドレスにつき1アカウントです。表示名は家族内で重複できます。
 
 送信用SMTPは `SMTP_HOST`、`SMTP_PORT`、`SMTP_FROM` で設定します。VM内のPostfixを利用する場合は接続先をループバックに限定します。外部SMTPを使う場合は必要に応じて `SMTP_USER`、`SMTP_PASSWORD` と `SMTP_STARTTLS` または `SMTP_SSL` を設定してください。既存利用者への段階導入中だけ `VERIFY_EXISTING_EMAIL=0` を使用できます。新規登録は常にメール確認が必要です。
+
+## 親の二段階認証とスマホ検証
+
+配備済みのDBに新しいマイグレーションと `deploy/postgres-web-grants.sql` を適用します。親に必須とする環境では `PARENT_MFA_REQUIRED=1` と環境固有の `MFA_ENCRYPTION_KEY` を設定します。暗号化鍵は `cryptography.fernet.Fernet.generate_key()` で生成し、Webプロセスと運用者が利用できる秘密設定と管理者用バックアップに保存します。
+
+スマホ向けテストは独立したHTTPSホスト、DB、OSユーザー、秘密鍵を使います。`APP_ENVIRONMENT=staging` でテスト表記を付け、`DJANGO_DEV` は無効のまま運用します。テスト用受信箱は公開せず、初回招待から本人のメールで登録します。新規登録したブラウザーでログインし、認証アプリにQRまたは手入力キーを登録して6桁コードを確認します。
+
+親が端末を紛失した場合は、運営者が本人確認のうえで対象環境の管理者権限で `python manage.py reset_parent_mfa 親のメールアドレス` を実行します。必須設定の環境では次回の利用にパスワード、メールでの再確認、新しい認証端末の登録が必要です。

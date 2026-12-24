@@ -48,7 +48,7 @@ def verify_web_role():
     from django.core.exceptions import ImproperlyConfigured
 
     tables = ["chores_household", "chores_member", "chores_invitation", "chores_chore",
-              "chores_report", "chores_award", "chores_settlement", "django_session"]
+              "chores_parentauthenticator", "chores_report", "chores_award", "chores_settlement", "django_session"]
     with connection.cursor() as cursor:
         cursor.execute("""
             SELECT NOT (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb)

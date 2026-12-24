@@ -1,0 +1,5 @@
+{% extends 'chores/base.html' %}{% block title %}親の二段階認証{% endblock %}
+{% block content %}<section class="panel"><h1>{% if enrolling %}認証アプリを登録{% else %}二段階認証{% endif %}</h1>
+{% if enrolling %}<p>認証アプリでQRコードを読み取ってください。</p><div class="setup-qr">{{ qr }}</div>
+<details><summary>このスマホで手入力する</summary><p>アプリで「セットアップキーを入力」を選び、時間ベースで登録してください。</p><code class="setup-key">{{ secret }}</code></details>{% endif %}
+<form method="post" class="fields">{% csrf_token %}{{ form.as_p }}<button>確認してログイン</button></form></section>{% endblock %}

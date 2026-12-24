@@ -1,3 +1,5 @@
+from uuid import uuid4
+
 from django.contrib.auth.models import AbstractUser
 from django.core.validators import MinValueValidator
 from django.db import models
@@ -106,3 +108,12 @@ class Invitation(models.Model):
     nonce = models.UUIDField(unique=True)
     issued_at = models.DateTimeField()
     verification_sent_at = models.DateTimeField(null=True)
+
+
+class ParentAuthenticator(models.Model):
+    member = models.OneToOneField(Member, primary_key=True, on_delete=models.CASCADE)
+    secret = models.BinaryField(default=bytes)
+    version = models.UUIDField(default=uuid4)
+    last_step = models.BigIntegerField(default=-1)
+    failures = models.PositiveSmallIntegerField(default=0)
+    blocked_until = models.DateTimeField(null=True)

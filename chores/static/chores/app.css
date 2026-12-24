@@ -83,3 +83,7 @@ button, .button, .outline { min-height: 48px; }
   .payment .actions { flex-direction: column; gap: .2rem; }
   .payment button { width: 100%; }
 }
+
+.setup-qr { margin: 1rem 0; }
+.setup-qr svg { display: block; max-width: 100%; height: auto; background: white; }
+.setup-key { display: block; overflow-wrap: anywhere; margin: .5rem 0; }

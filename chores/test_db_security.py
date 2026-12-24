@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 import re
 
+from cryptography.fernet import Fernet
 from django.core import mail
 from django.db import DatabaseError, connection, transaction
 from django.test import TestCase, override_settings
@@ -48,6 +49,11 @@ class WebRoleTests(TestCase):
         self.assertEqual(self.client.post(reverse("login"), {"username": member.email,
                          "password": self.password}).status_code, 302)
         self.assertEqual(self.client.get(reverse("home")).status_code, 200)
+
+    @override_settings(PARENT_MFA_REQUIRED=True, MFA_ENCRYPTION_KEY=Fernet.generate_key())
+    def test_parent_mfa_as_web_role(self):
+        from .test_mfa import enroll_and_login
+        enroll_and_login(self, self.parent, self.password)
 
     def test_unfiltered_reads_and_writes(self):
         verify_web_role()
