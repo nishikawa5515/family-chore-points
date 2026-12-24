@@ -47,7 +47,7 @@ def verify_web_role():
     """Refuse production traffic if PostgreSQL would bypass the request policies."""
     from django.core.exceptions import ImproperlyConfigured
 
-    tables = ["chores_household", "chores_member", "chores_invitation", "chores_chore",
+    tables = ["chores_passkey", "chores_passkeychallenge", "chores_household", "chores_member", "chores_invitation", "chores_chore",
               "chores_mailchallenge", "chores_parentsignup", "chores_accountauthenticator", "chores_report", "chores_award", "chores_settlement", "django_session"]
     with connection.cursor() as cursor:
         cursor.execute("""

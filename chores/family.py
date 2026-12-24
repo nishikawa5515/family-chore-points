@@ -15,7 +15,7 @@ from django.views.decorators.http import require_http_methods
 
 from .db_scope import set_local
 from .mailcodes import send_challenge, verify_challenge
-from .models import Member
+from .models import AccountAuthenticator, Member, Passkey
 from .views import require_parent
 
 
@@ -93,7 +93,11 @@ def accept_child_mode(request, invite):
 def modes(request):
     account = request.account
     set_local("chores.actor", account.pk)
+    set_local("chores.household", account.household_id)
+    has_app = AccountAuthenticator.objects.filter(member=account).exclude(secret=b"").exists()
+    has_passkey = Passkey.objects.filter(device_id=account.pk).exists()
     choices = child_modes(account)
+    set_local("chores.household", request.user.household_id)
     set_local("chores.actor", request.user.pk)
     if request.method == "POST":
         selected = request.POST.get("member")
@@ -107,7 +111,8 @@ def modes(request):
         return redirect("home")
     pending = (Member.objects.filter(household_id=request.user.household_id, role="child", is_active=True,
                                      leave_requested_at__isnull=False) if request.user.is_parent else [])
-    return render(request, "chores/family_modes.html", {"account": account, "choices": choices, "pending": pending})
+    return render(request, "chores/family_modes.html", {"account": account, "choices": choices, "pending": pending,
+                                                        "has_app": has_app, "has_passkey": has_passkey})
 
 
 class ConfirmationCode(forms.Form):

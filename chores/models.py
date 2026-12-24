@@ -148,3 +148,17 @@ class MailChallenge(models.Model):
     sent_at = models.DateTimeField(null=True)
     failures = models.PositiveSmallIntegerField(default=0)
     blocked_until = models.DateTimeField(null=True)
+
+
+class Passkey(models.Model):
+    device = models.ForeignKey(AccountAuthenticator, on_delete=models.CASCADE, related_name="passkeys")
+    credential_id = models.CharField(primary_key=True, max_length=1400)
+    public_key = models.BinaryField()
+    sign_count = models.PositiveBigIntegerField()
+    user_handle = models.UUIDField()
+
+
+class PasskeyChallenge(models.Model):
+    token = models.CharField(max_length=64, primary_key=True)
+    device = models.ForeignKey(AccountAuthenticator, on_delete=models.CASCADE)
+    expires_at = models.DateTimeField()

@@ -1,9 +1,10 @@
 {% extends 'chores/base.html' %}{% block title %}ログイン方法の設定{% endblock %}
 {% block content %}<section class="panel"><h1>ログイン方法の設定</h1>
+<form method="post" action="{% url 'register_passkey' %}">{% csrf_token %}<button>パスキーを追加</button></form>
 {% if secret %}<p>認証アプリでQRコードを読み取ってください。</p><div class="setup-qr">{{ qr }}</div>
 <details><summary>このスマホで手入力する</summary><code class="setup-key">{{ secret }}</code></details>
-<form method="post" class="fields">{% csrf_token %}{{ form.as_p }}<p><label><input type="checkbox" name="both"> 二段階認証を有効にする（毎回メールとアプリの両方を確認）</label></p><button>登録する</button></form>
-{% elif device.secret %}<p>認証アプリを登録済みです。</p><form method="post" class="fields">{% csrf_token %}<p><label><input type="checkbox" name="both" {% if device.require_both %}checked{% endif %}> 二段階認証を有効にする（毎回メールとアプリの両方を確認）</label></p><button name="action" value="policy">設定を保存</button></form>
-{% else %}<p>次回から、メールの代わりに認証アプリの6桁コードでもログインできます。両方のコードを使う二段階認証も選べます。</p>
+<form method="post" class="fields">{% csrf_token %}{{ form.as_p }}<p><label><input type="checkbox" name="both"> 二段階認証を有効にする（アプリのコードに加え、パスキーまたは予備のメールで確認）</label></p><button>登録する</button></form>
+{% elif device.secret %}<p>認証アプリを登録済みです。</p><form method="post" class="fields">{% csrf_token %}<p><label><input type="checkbox" name="both" {% if device.require_both %}checked{% endif %}> 二段階認証を有効にする（アプリのコードに加え、パスキーまたは予備のメールで確認）</label></p><button name="action" value="policy">設定を保存</button></form>
+{% else %}<p>認証アプリを登録すると、時間で変わる6桁のコードでログインできます。</p>
 <form method="post">{% csrf_token %}<button name="action" value="setup">認証アプリを追加</button></form>{% endif %}
 <form method="post">{% csrf_token %}<button class="quiet" name="action" value="later">{% if device.secret %}戻る{% else %}あとで設定する{% endif %}</button></form></section>{% endblock %}

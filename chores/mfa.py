@@ -21,6 +21,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods
 
+from . import passkeys
 from .db_scope import bind_household, set_local
 from .mailcodes import send_challenge, verify_challenge
 from .models import AccountAuthenticator, Member
@@ -35,8 +36,7 @@ class MailboxBackend(BaseBackend):
 class LoginForm(forms.Form):
     username = forms.EmailField(label="メールアドレス", max_length=254,
                                 widget=forms.EmailInput(attrs={"autocomplete": "username", "autofocus": True}))
-    method = forms.ChoiceField(label="ログイン方法", choices=[("email", "メールでコードを受け取る"),
-                                 ("app", "登録済みの認証アプリを使う")], initial="email", widget=forms.RadioSelect)
+    method = forms.ChoiceField(choices=[("passkey", "パスキー"), ("app", "認証アプリ"), ("email", "予備のメール")])
     remember = forms.BooleanField(label="この端末でログインを記憶する（30日間）", required=False)
 
 
@@ -76,6 +76,8 @@ def start_login(request):
                         and previous.get("version") == str(device.version)):
                     nonce = previous.get("nonce")
                 pending["nonce"] = nonce
+        if method == "passkey":
+            pending["challenge"] = passkeys.new_challenge(device if member else None)
         request.session["login_check"] = pending
         request.session.set_expiry(600)
         return redirect("second_factor")
@@ -142,28 +144,53 @@ def second_factor(request):
             request.session["login_check"] = pending
         messages.info(request, "送信できる場合はメールが届きます。再送は1分に1回です。")
         return redirect("second_factor")
+    if request.method == "POST" and request.POST.get("fallback") and pending["proofs"] == ["app"] and method == "passkey":
+        pending["method"] = "email"
+        pending["nonce"] = send_challenge(member, "login") if device else None
+        request.session["login_check"] = pending
+        return redirect("second_factor")
     form = CodeForm(request.POST if request.method == "POST" else None)
-    if form.is_valid():
+    if method == "passkey":
+        token = pending.get("challenge")
+        if request.method == "GET" and token:
+            return render(request, "chores/passkey.html", {"options": passkeys.assertion_options(request, token),
+                                                          "allow_fallback": pending["proofs"] == ["app"]})
+        valid = device and passkeys.check_assertion(request, device, token)
+        if not valid:
+            messages.error(request, "パスキーを確認できませんでした。ログイン方法を選び直してください。")
+            return redirect("login")
+    else:
         valid = False
-        if device and method == "email":
-            valid = verify_challenge(member, "login", pending.get("nonce"), form.cleaned_data["code"])
-        elif device and method == "app" and device.secret:
-            secret = Fernet(settings.MFA_ENCRYPTION_KEY).decrypt(bytes(device.secret)).decode()
-            valid = check_totp(device, secret, form.cleaned_data["code"])
-        if valid:
-            pending["proofs"].append(method)
-            if method == "email" and member.needs_email_check:
-                member.verified_email = member.email.lower()
-                member.save(update_fields=["verified_email"])
-            if device.require_both and len(set(pending["proofs"])) < 2:
-                pending["method"] = "app" if method == "email" else "email"
-                if pending["method"] == "email":
-                    pending["nonce"] = send_challenge(member, "login")
-                request.session["login_check"] = pending
-                return redirect("second_factor")
-            return complete_login(request, pending, member, device)
+        if form.is_valid() and device:
+            if method == "email":
+                valid = verify_challenge(member, "login", pending.get("nonce"), form.cleaned_data["code"])
+            elif method == "app" and device.secret:
+                secret = Fernet(settings.MFA_ENCRYPTION_KEY).decrypt(bytes(device.secret)).decode()
+                valid = check_totp(device, secret, form.cleaned_data["code"])
+    if valid:
+        pending["proofs"].append(method)
+        if method == "email" and member.needs_email_check:
+            member.verified_email = member.email.lower()
+            member.save(update_fields=["verified_email"])
+        if device.require_both and not two_steps_complete(pending["proofs"]):
+            if method != "app":
+                pending["method"] = "app"
+            elif device.passkeys.exists():
+                pending["method"] = "passkey"
+                pending["challenge"] = passkeys.new_challenge(device)
+            else:
+                pending["method"] = "email"
+                pending["nonce"] = send_challenge(member, "login")
+            request.session["login_check"] = pending
+            return redirect("second_factor")
+        return complete_login(request, pending, member, device)
+    if form.is_valid():
         form.add_error("code", "コードを確認してください。期限切れ・使用済みのコードは使えません。")
     return render(request, "chores/mfa.html", {"form": form, "method": method, "email": pending["email"]})
+
+
+def two_steps_complete(proofs):
+    return "app" in proofs and ("passkey" in proofs or "email" in proofs)
 
 
 class AccountSecurityMiddleware:
@@ -179,7 +206,7 @@ class AccountSecurityMiddleware:
         device = AccountAuthenticator.objects.filter(member=request.user).first()
         version = request.session.get("verified_device")
         if (device or version) and (not device or str(device.version) != version or
-                (device.require_both and set(request.session.get("login_proofs", [])) != {"app", "email"})):
+                (device.require_both and not two_steps_complete(request.session.get("login_proofs", [])))):
             logout(request)
             return redirect("login")
 
@@ -210,7 +237,7 @@ def security(request):
             request.session[key] = Fernet(settings.MFA_ENCRYPTION_KEY).encrypt(pyotp.random_base32().encode()).decode()
         elif action == "policy" and device.secret:
             # Changing the two-step setting invalidates remembered sessions.
-            if device.require_both and set(request.session.get("login_proofs", [])) != {"app", "email"}:
+            if device.require_both and not two_steps_complete(request.session.get("login_proofs", [])):
                 return redirect("login")
             device.require_both = request.POST.get("both") == "on"
             device.version = uuid4()
@@ -229,7 +256,7 @@ def security(request):
                 device.version = uuid4()
                 device.save(update_fields=["secret", "require_both", "version"])
                 request.session["verified_device"] = str(device.version)
-                request.session["login_proofs"] = ["app", "email"]
+                request.session["login_proofs"] = sorted(set(request.session.get("login_proofs", [])) | {"app"})
                 request.session.pop(key, None)
                 messages.success(request, "認証アプリを登録しました。")
                 return redirect(request.session.pop("security_next", reverse("home")))

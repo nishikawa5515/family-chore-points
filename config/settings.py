@@ -6,6 +6,7 @@ from django.core.exceptions import ImproperlyConfigured
 BASE_DIR = Path(__file__).resolve().parent.parent
 # Local HTTP development is opt-in. Production must supply its own secret and DB.
 DEBUG = os.environ.get("DJANGO_DEV") == "1"
+SHOW_PRODUCTION_LABEL = os.environ.get("SHOW_PRODUCTION_LABEL", "1") == "1"
 IS_TEST_ENVIRONMENT = DEBUG or os.environ.get("APP_ENVIRONMENT") == "staging"
 MFA_ENCRYPTION_KEY = os.environ.get("MFA_ENCRYPTION_KEY", "")
 if not DEBUG and not MFA_ENCRYPTION_KEY:
