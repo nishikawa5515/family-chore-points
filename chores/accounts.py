@@ -19,7 +19,7 @@ from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
-from .models import Invitation, Member
+from .models import Household, Invitation, Member
 from .views import require_parent
 
 INVITE_SALT = "chores.family-invitation"
@@ -67,18 +67,32 @@ class RegistrationForm(SetPasswordForm):
     field_order = ["name", "new_password1", "new_password2"]
 
 
+class AddressUnavailable(ValueError):
+    pass
+
+
 @transaction.atomic
-def issue_invitation(email, role):
+def issue_invitation(email, role, household):
+    Household.objects.select_for_update().get(pk=household.pk)
     email = email.strip().lower()
-    if Member.objects.filter(email__iexact=email).exists():
-        raise ValueError("このメールアドレスは登録済みです。")
     if role == Member.Role.PARENT:
-        if Member.objects.filter(role=Member.Role.PARENT).exists():
+        if Member.objects.filter(household=household, role=Member.Role.PARENT).exists():
             raise ValueError("親アカウントは登録済みです。")
-        Invitation.objects.filter(role=Member.Role.PARENT).exclude(email=email).delete()
-    invite, _ = Invitation.objects.update_or_create(
-        email=email, defaults={"nonce": uuid4(), "role": role, "issued_at": timezone.now()}
+        Invitation.objects.filter(household=household, role=Member.Role.PARENT).exclude(email=email).delete()
+    now = timezone.now()
+    invite, created = Invitation.objects.select_for_update().get_or_create(
+        email=email, defaults={"nonce": uuid4(), "role": role, "household": household, "issued_at": now}
     )
+    if Member.objects.filter(email__iexact=email).exists():
+        raise AddressUnavailable("このメールアドレスは登録済みです。")
+    if not created:
+        if (invite.household_id != household.pk or invite.role != role) and invite.issued_at > now - LIFETIME:
+            raise AddressUnavailable("このメールアドレスには別の招待が発行されています。")
+        invite.nonce = uuid4()
+        invite.household = household
+        invite.role = role
+        invite.issued_at = now
+        invite.save()
     token = signing.dumps(str(invite.nonce), salt=INVITE_SALT)
     return reverse("join", args=[token])
 
@@ -135,13 +149,15 @@ def invite_child(request):
     if request.method == "POST" and form.is_valid():
         try:
             with transaction.atomic():
-                issue_invitation(form.cleaned_data["email"], Member.Role.CHILD)
+                issue_invitation(form.cleaned_data["email"], Member.Role.CHILD, request.user.household)
                 invite = Invitation.objects.select_for_update().get(email=form.cleaned_data["email"].lower())
                 send_check(request, invite)
+        except AddressUnavailable:
+            pass
         except (ValueError, OSError, SMTPException) as exc:
             form.add_error(None, mail_error(exc))
-        else:
-            messages.success(request, "招待先に確認メールを送りました。")
+        if not form.errors:
+            messages.success(request, "招待できる場合は、入力したアドレスに確認メールが届きます。")
             return redirect("invite_child")
     return render(request, "chores/invite.html", {"form": form})
 
@@ -189,9 +205,12 @@ def confirm_email(request, token):
         raise Http404("確認リンクの期限が切れたか、無効です。")
     with transaction.atomic():
         if kind == "invite":
-            target = Invitation.objects.select_for_update().filter(
-                nonce=identity, issued_at__gt=timezone.now() - LIFETIME,
-            ).first()
+            invites = Invitation.objects.filter(nonce=identity, issued_at__gt=timezone.now() - LIFETIME)
+            household_id = invites.values_list("household_id", flat=True).first()
+            if household_id is None:
+                raise Http404
+            Household.objects.select_for_update().get(pk=household_id)
+            target = invites.select_for_update().first()
         elif kind == "member":
             target = Member.objects.select_for_update().filter(pk=identity, is_active=True).first()
         else:
@@ -209,7 +228,7 @@ def confirm_email(request, token):
                 return redirect("home" if request.user.pk == target.pk else "login")
             return render(request, "chores/confirm_email.html", {"email": target.email})
         member = Member(email=target.email, verified_email=target.email.lower(),
-                        username="family-" + uuid4().hex, role=target.role)
+                        username="family-" + uuid4().hex, role=target.role, household_id=target.household_id)
         form = RegistrationForm(member, request.POST if request.method == "POST" else None)
         if request.method == "POST" and form.is_valid():
             member.first_name = form.cleaned_data["name"]

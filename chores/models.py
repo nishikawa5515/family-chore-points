@@ -6,18 +6,27 @@ from django.utils import timezone
 from .periods import payment_deadline
 
 
+class Household(models.Model):
+    code = models.SlugField(unique=True)
+
+
 class Member(AbstractUser):
     class Role(models.TextChoices):
         PARENT = "parent", "親"
         CHILD = "child", "子ども"
 
+    household = models.ForeignKey(Household, on_delete=models.PROTECT)
     role = models.CharField(max_length=6, choices=Role, default=Role.CHILD)
 
     verified_email = models.EmailField(blank=True, default="")
     verification_sent_at = models.DateTimeField(null=True)
 
+    REQUIRED_FIELDS = ["email", "household"]
+
     class Meta(AbstractUser.Meta):
         constraints = [
+            models.UniqueConstraint(fields=["household"], condition=models.Q(role="parent"),
+                                    name="one_parent_per_household"),
             models.UniqueConstraint(models.functions.Lower("email"), condition=~models.Q(email=""),
                                     name="unique_member_email_case_insensitive"),
         ]
@@ -36,6 +45,7 @@ class Member(AbstractUser):
 
 
 class Chore(models.Model):
+    household = models.ForeignKey(Household, on_delete=models.PROTECT)
     name = models.CharField("お手伝いの名前", max_length=80)
     points = models.PositiveIntegerField("ポイント", validators=[MinValueValidator(1)])
     active = models.BooleanField("報告を受け付ける", default=True)
@@ -91,6 +101,7 @@ class Settlement(models.Model):
 
 class Invitation(models.Model):
     email = models.EmailField(unique=True)
+    household = models.ForeignKey(Household, on_delete=models.PROTECT)
     role = models.CharField(max_length=6, choices=Member.Role)
     nonce = models.UUIDField(unique=True)
     issued_at = models.DateTimeField()

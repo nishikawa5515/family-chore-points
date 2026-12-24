@@ -12,7 +12,7 @@ from django.test import Client, TestCase, TransactionTestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from .models import Award, Chore, Member, Report, Settlement
+from .models import Award, Chore, Household, Member, Report, Settlement
 from .periods import payment_deadline, period_of
 from .services import approve, close_child_months, submit_report
 
@@ -22,14 +22,15 @@ JST = ZoneInfo("Asia/Tokyo")
 class FamilyWorkflowTests(TestCase):
     @classmethod
     def setUpTestData(cls):
+        cls.household = Household.objects.create(code="workflow")
         cls.start = datetime(2026, 3, 1, tzinfo=JST)
         cls.march_end = datetime(2026, 3, 20, 23, 59, 59, tzinfo=JST)
         cls.next_period = datetime(2026, 3, 21, tzinfo=JST)
-        cls.parent = Member.objects.create_user(username="parent", role="parent")
+        cls.parent = Member.objects.create_user(household=cls.household, username="parent", role="parent")
         cls.children = [
-            Member.objects.create_user(username=f"child-{n}", date_joined=cls.start) for n in range(3)
+            Member.objects.create_user(household=cls.household, username=f"child-{n}", date_joined=cls.start) for n in range(3)
         ]
-        cls.task = Chore.objects.create(name="花に水をやる", points=20)
+        cls.task = Chore.objects.create(household=cls.household, name="花に水をやる", points=20)
 
     def test_environment_label_on_login_and_family_screens(self):
         for is_test, label in [(True, "テスト"), (False, "本番")]:
@@ -104,7 +105,7 @@ class FamilyWorkflowTests(TestCase):
         child, other, _ = self.children
         request_id = uuid4()
         self.report(other, request_id)
-        private_task = Chore.objects.create(name="書類をまとめる", points=50)
+        private_task = Chore.objects.create(household=self.household, name="書類をまとめる", points=50)
         private_report = submit_report(other, private_task.pk, uuid4())
         other_row = Settlement.objects.create(child=other, month=self.start.date(), amount=50)
         self.report(child, request_id)
@@ -215,11 +216,12 @@ class FamilyWorkflowTests(TestCase):
 @skipUnless(connection.vendor == "postgresql", "行ロックの検証にはPostgreSQLを使用します。")
 class ConcurrencyTests(TransactionTestCase):
     def test_simultaneous_reports_approvals_and_closings(self):
-        parent = Member.objects.create_user(username="parent", role="parent")
-        child = Member.objects.create_user(username="child")
+        household = Household.objects.create(code="concurrency")
+        parent = Member.objects.create_user(household=household, username="parent", role="parent")
+        child = Member.objects.create_user(household=household, username="child")
         child.date_joined = datetime(2026, 3, 1, tzinfo=JST)
         child.save()
-        chore = Chore.objects.create(name="食器を洗う", points=30)
+        chore = Chore.objects.create(household=household, name="食器を洗う", points=30)
         key = uuid4()
 
         def race(*jobs):

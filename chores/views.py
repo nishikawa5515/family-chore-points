@@ -32,7 +32,7 @@ def require_parent(member):
 
 
 def family_reports(member):
-    reports = Report.objects.select_related("child", "award").order_by("-reported_at", "-pk")
+    reports = Report.objects.filter(child__household_id=member.household_id).select_related("child", "award").order_by("-reported_at", "-pk")
     return reports if member.is_parent else reports.filter(child=member)
 
 
@@ -46,9 +46,9 @@ def home(request):
     current = period_of(timezone.now())
     reports = family_reports(member)
     pending = reports.filter(award__isnull=True, ending="")
-    awards = Award.objects.filter(month=current, report__ending="")
+    awards = Award.objects.filter(report__child__household_id=member.household_id, month=current, report__ending="")
     balances = dict(awards.values_list("report__child_id").annotate(total=Sum("report__points")))
-    children = Member.objects.filter(role=Member.Role.CHILD, is_active=True).order_by("id")
+    children = Member.objects.filter(household_id=member.household_id, role=Member.Role.CHILD, is_active=True).order_by("id")
     if not member.is_parent:
         children = children.exclude(pk=member.pk)
     context = {
@@ -60,7 +60,7 @@ def home(request):
         context["pending"] = page(request, pending.order_by("reported_at", "pk"))
     else:
         available = report_times(member, timezone.now())
-        tasks = Chore.objects.filter(active=True).order_by("pk")
+        tasks = Chore.objects.filter(household_id=member.household_id, active=True).order_by("pk")
         context["tasks"] = sorted(
             [(task, uuid4(), available.get(task.pk)) for task in tasks],
             key=lambda entry: entry[2] is not None,
@@ -77,14 +77,14 @@ def history(request):
 @login_required
 def catalog(request):
     require_parent(request.user)
-    return render(request, "chores/catalog.html", {"tasks": Chore.objects.order_by("-active", "pk")})
+    return render(request, "chores/catalog.html", {"tasks": Chore.objects.filter(household_id=request.user.household_id).order_by("-active", "pk")})
 
 
 @login_required
 @require_http_methods(["GET", "POST"])
 def edit_chore(request, pk=None):
     require_parent(request.user)
-    chore = get_object_or_404(Chore, pk=pk) if pk else None
+    chore = get_object_or_404(Chore, pk=pk, household_id=request.user.household_id) if pk else Chore(household_id=request.user.household_id)
     form = ChoreForm(request.POST if request.method == "POST" else None, instance=chore)
     if request.method == "POST" and form.is_valid():
         form.save()
@@ -137,9 +137,9 @@ def finish_report(request, pk, ending):
 
 @login_required
 def settlements(request):
-    rows = Settlement.objects.select_related("child").order_by("-month", "child_id")
+    rows = Settlement.objects.filter(child__household_id=request.user.household_id).select_related("child").order_by("-month", "child_id")
     if request.user.is_parent:
-        close_months()
+        close_months(household_id=request.user.household_id)
     else:
         close_child_months(request.user.pk)
         rows = rows.filter(child=request.user)
@@ -150,7 +150,7 @@ def settlements(request):
 @require_http_methods(["GET", "POST"])
 def mark_paid(request, pk):
     require_parent(request.user)
-    settlement = get_object_or_404(Settlement, pk=pk)
+    settlement = get_object_or_404(Settlement, pk=pk, child__household_id=request.user.household_id)
     instant = timezone.now()
     if settlement.month >= period_of(instant):
         messages.error(request, "支払いは締め日の翌日（21日）から記録できます。")
@@ -159,7 +159,7 @@ def mark_paid(request, pk):
         if settlement.paid_at or not settlement.amount:
             return redirect("settlements")
         return render(request, "chores/payment.html", {"settlement": settlement})
-    changed = Settlement.objects.filter(pk=pk, paid_at=None, amount__gt=0).update(
+    changed = Settlement.objects.filter(pk=pk, child__household_id=request.user.household_id, paid_at=None, amount__gt=0).update(
         paid_at=instant, paid_by=request.user
     )
     if changed:

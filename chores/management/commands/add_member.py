@@ -6,7 +6,7 @@ from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
 from django.db import IntegrityError
 
-from chores.models import Member
+from chores.models import Household, Member
 
 
 class Command(BaseCommand):
@@ -16,9 +16,14 @@ class Command(BaseCommand):
         parser.add_argument("role", choices=Member.Role.values)
         parser.add_argument("email")
         parser.add_argument("--name", default="")
+        parser.add_argument("--household", default="home")
 
-    def handle(self, role, email, name, **options):
-        member = Member(role=role, username="family-" + uuid4().hex, email=email.strip().lower(), first_name=name)
+    def handle(self, role, email, name, household, **options):
+        try:
+            family = Household.objects.get(code=household)
+        except Household.DoesNotExist as exc:
+            raise CommandError("家庭コードを確認してください。") from exc
+        member = Member(household=family, role=role, username="family-" + uuid4().hex, email=email.strip().lower(), first_name=name)
         if not member.email:
             raise CommandError("メールアドレスを入力してください。")
         password = getpass("パスワード: ")

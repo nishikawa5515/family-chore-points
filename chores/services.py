@@ -35,11 +35,13 @@ def report_times(child, instant):
 
 @transaction.atomic
 def submit_report(child, chore_id, submission):
+    if child.role != Member.Role.CHILD:
+        raise PermissionDenied
     Member.objects.select_for_update().get(pk=child.pk)
     existing = Report.objects.filter(child=child, submission=submission).first()
     if existing:
         return existing
-    chore = get_object_or_404(Chore.objects.select_for_update(), pk=chore_id, active=True)
+    chore = get_object_or_404(Chore.objects.select_for_update(), pk=chore_id, household_id=child.household_id, active=True)
     instant = timezone.now()
     available = report_times(child, instant).get(chore.pk)
     if available:
@@ -52,7 +54,7 @@ def submit_report(child, chore_id, submission):
 
 
 def locked_report(report_id, actor):
-    visible = Report.objects.all() if actor.is_parent else Report.objects.filter(child=actor)
+    visible = Report.objects.filter(child__household_id=actor.household_id) if actor.is_parent else Report.objects.filter(child=actor)
     child_id = get_object_or_404(visible.only("child_id"), pk=report_id).child_id
     Member.objects.select_for_update().get(pk=child_id)
     return visible.select_related("award").get(pk=report_id)
@@ -113,6 +115,9 @@ def close_child_months(child_id):
         month = following_month(month)
 
 
-def close_months():
-    for child_id in Member.objects.filter(role=Member.Role.CHILD).values_list("pk", flat=True):
+def close_months(*, household_id=None):
+    children = Member.objects.filter(role=Member.Role.CHILD)
+    if household_id is not None:
+        children = children.filter(household_id=household_id)
+    for child_id in children.values_list("pk", flat=True):
         close_child_months(child_id)
