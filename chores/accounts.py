@@ -6,12 +6,12 @@ from uuid import uuid4
 from django import forms
 from django.conf import settings
 from django.contrib import messages
+from django.contrib.auth import authenticate
 from django.contrib.auth.decorators import login_required
-from django.contrib.auth.forms import AuthenticationForm, SetPasswordForm
+from django.contrib.auth.forms import SetPasswordForm
 from django.core import signing
 from django.core.mail import send_mail
 from django.db import transaction
-from django.db.models import Q
 from django.http import Http404
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -28,17 +28,34 @@ CHECK_LIFETIME = timedelta(minutes=30)
 CHECK_SALT = "chores.mailbox-check"
 
 
-class FamilyLoginForm(AuthenticationForm):
-    username = forms.CharField(label="メールアドレスまたはユーザー名", max_length=254,
-                               widget=forms.TextInput(attrs={"autocomplete": "username", "autofocus": True}))
+class FamilyLoginForm(forms.Form):
+    username = forms.EmailField(label="メールアドレス", max_length=254,
+                                widget=forms.EmailInput(attrs={"autocomplete": "username", "autofocus": True}))
+    password = forms.CharField(label="パスワード", strip=False,
+                               widget=forms.PasswordInput(attrs={"autocomplete": "current-password"}))
 
-    def clean_username(self):
-        value = self.cleaned_data["username"].strip()
-        if "@" in value:
-            account = Member.objects.filter(email__iexact=value).values_list("username", flat=True).first()
-            if account:
-                return account
-        return value
+    def __init__(self, request=None, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.request = request
+        self.user = None
+
+    def clean(self):
+        data = super().clean()
+        if "username" not in data or "password" not in data:
+            return data
+        try:
+            member = Member.objects.get(email__iexact=data["username"])
+        except Member.DoesNotExist:
+            # Match Django's password hashing cost for an unknown account.
+            Member().set_password(data["password"])
+        else:
+            self.user = authenticate(self.request, username=member.username, password=data["password"])
+        if self.user is None:
+            raise forms.ValidationError("メールアドレスまたはパスワードを確認してください。", code="invalid_login")
+        return data
+
+    def get_user(self):
+        return self.user
 
 
 class InviteForm(forms.Form):
@@ -53,7 +70,7 @@ class RegistrationForm(SetPasswordForm):
 @transaction.atomic
 def issue_invitation(email, role):
     email = email.strip().lower()
-    if Member.objects.filter(Q(email__iexact=email) | Q(username__iexact=email)).exists():
+    if Member.objects.filter(email__iexact=email).exists():
         raise ValueError("このメールアドレスは登録済みです。")
     if role == Member.Role.PARENT:
         if Member.objects.filter(role=Member.Role.PARENT).exists():
@@ -79,8 +96,8 @@ def send_check(request, target):
     token = signing.dumps([kind, identity, now.isoformat(), email_fingerprint(target.email)], salt=CHECK_SALT)
     link = request.build_absolute_uri(reverse("confirm_email", args=[token]))
     sent = send_mail(
-        "お手伝い帳のメールアドレス確認",
-        f"お手伝い帳でこのメールアドレスを使うには、30分以内に次のリンクを開いてください。\n\n{link}"
+        "お手伝い通帳のメールアドレス確認",
+        f"お手伝い通帳でこのメールアドレスを使うには、30分以内に次のリンクを開いてください。\n\n{link}"
         "\n\n心当たりがない場合は、このメールを破棄してください。",
         settings.DEFAULT_FROM_EMAIL, [target.email],
     )

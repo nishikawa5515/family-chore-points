@@ -16,6 +16,12 @@ class Member(AbstractUser):
     verified_email = models.EmailField(blank=True, default="")
     verification_sent_at = models.DateTimeField(null=True)
 
+    class Meta(AbstractUser.Meta):
+        constraints = [
+            models.UniqueConstraint(models.functions.Lower("email"), condition=~models.Q(email=""),
+                                    name="unique_member_email_case_insensitive"),
+        ]
+
     @property
     def needs_email_check(self):
         return bool(self.email and self.verified_email != self.email.lower())

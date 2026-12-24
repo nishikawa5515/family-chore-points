@@ -5,6 +5,7 @@ from unittest.mock import patch
 from urllib.parse import urlsplit
 
 from django.core import mail
+from django.db import IntegrityError, transaction
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -46,6 +47,26 @@ class RegistrationTests(TestCase):
         self.assertEqual(child.verified_email, child.email)
         self.client.post(reverse("login"), {"username": child.email, "password": self.data["new_password1"]})
         self.assertEqual(self.client.get(reverse("invite_child")).status_code, 403)
+
+    def test_only_registered_email_can_log_in(self):
+        password = self.data["new_password1"]
+        member = Member.objects.create_user("legacy@example.org", password=password,
+                                           email="actual@example.org", first_name="そら")
+        url = reverse("login")
+        self.assertContains(self.client.get(url), 'type="email"')
+        for identifier in (member.first_name, member.username, "missing@example.org"):
+            response = self.client.post(url, {"username": identifier, "password": password})
+            self.assertEqual(response.status_code, 200)
+            self.assertNotIn("_auth_user_id", self.client.session)
+        self.assertRedirects(self.client.post(url, {"username": " ACTUAL@example.org ", "password": password}),
+                             reverse("home"), fetch_redirect_response=False)
+        self.assertEqual(self.client.session["_auth_user_id"], str(member.pk))
+
+    def test_email_is_unique_but_display_name_can_repeat(self):
+        Member.objects.create_user("one", email="hello@example.org", first_name="そら")
+        Member.objects.create_user("two", email="other@example.org", first_name="そら")
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Member.objects.create_user("three", email="HELLO@example.org")
 
     def test_resend_limits_and_expiry(self):
         path = issue_invitation("child@example.org", Member.Role.CHILD)

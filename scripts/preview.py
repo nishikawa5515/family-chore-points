@@ -19,12 +19,15 @@ def seed_family(password):
     from chores.periods import period_of
     from chores.services import close_child_months
 
-    parent = Member.objects.create_user("parent", password=password, first_name="親", role="parent")
+    parent = Member.objects.create_user("parent", email="parent@example.test",
+                               verified_email="parent@example.test", password=password, first_name="親", role="parent")
     current = period_of(timezone.now())
     previous = (current - timedelta(days=1)).replace(day=1)
     earned = datetime.combine(previous.replace(day=15), time(10), tzinfo=timezone.get_current_timezone())
-    child = Member.objects.create_user("child", password=password, first_name="そら", date_joined=earned)
-    Member.objects.create_user("sibling", password=password, first_name="はる")
+    child = Member.objects.create_user("child", email="child@example.test",
+                               verified_email="child@example.test", password=password, first_name="そら", date_joined=earned)
+    Member.objects.create_user("sibling", email="sibling@example.test",
+                               verified_email="sibling@example.test", password=password, first_name="はる")
     cleaning = Chore.objects.create(name="お風呂そうじ", points=100)
     Chore.objects.create(name="食器をならべる", points=20)
     for n in range(3):
@@ -59,5 +62,5 @@ if __name__ == "__main__":
         password = secrets.token_urlsafe(9)
         payout = seed_family(password)
         print(f"支払い画面 http://127.0.0.1:{port}/settlements/{payout.pk}/paid/", flush=True)
-        print(f"親 parent ／ 子ども child ／ レビュー用パスワード {password}", flush=True)
+        print(f"親 parent@example.test ／ 子ども child@example.test ／ レビュー用パスワード {password}", flush=True)
         call_command("runserver", f"127.0.0.1:{port}", use_reloader=False)

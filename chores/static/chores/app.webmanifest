@@ -1,5 +1,5 @@
 {
-  "name": "お手伝い帳", "short_name": "お手伝い帳", "lang": "ja",
+  "name": "お手伝い通帳", "short_name": "お手伝い通帳", "lang": "ja",
   "start_url": "/", "scope": "/", "display": "standalone",
   "background_color": "#f8f7f2", "theme_color": "#254b3a",
   "icons": [

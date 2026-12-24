@@ -1,4 +1,5 @@
 from getpass import getpass
+from uuid import uuid4
 
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
@@ -13,11 +14,13 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument("role", choices=Member.Role.values)
-        parser.add_argument("username")
+        parser.add_argument("email")
         parser.add_argument("--name", default="")
 
-    def handle(self, role, username, name, **options):
-        member = Member(role=role, username=username, first_name=name)
+    def handle(self, role, email, name, **options):
+        member = Member(role=role, username="family-" + uuid4().hex, email=email.strip().lower(), first_name=name)
+        if not member.email:
+            raise CommandError("メールアドレスを入力してください。")
         password = getpass("パスワード: ")
         if password != getpass("もう一度: "):
             raise CommandError("入力したパスワードが一致しません。")
