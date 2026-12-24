@@ -1,4 +1,3 @@
 {% extends 'chores/base.html' %}{% block title %}家族を招待{% endblock %}
-{% block content %}<section class="panel"><h1>子どもを招待</h1>
-<form method="post" class="fields">{% csrf_token %}{{ form.as_p }}<button>招待リンクを作成</button></form>
-{% if link %}<div class="fields"><p><label for="invite-link">本人に渡す招待リンク</label><input id="invite-link" readonly value="{{ link }}"></p><p>有効期間は3日間です。同じアドレスで作り直すと、前のリンクは無効になります。</p></div>{% endif %}</section>{% endblock %}
+{% block content %}<section class="panel"><h1>子どもを招待</h1><p>本人のメールアドレスに登録用の確認リンクを送ります。</p>
+<form method="post" class="fields">{% csrf_token %}{{ form.as_p }}<button>招待メールを送る</button></form></section>{% endblock %}

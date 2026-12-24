@@ -18,7 +18,7 @@ MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware", "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware", "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware", "django.contrib.auth.middleware.AuthenticationMiddleware",
-    "django.contrib.messages.middleware.MessageMiddleware", "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    "django.contrib.messages.middleware.MessageMiddleware", "chores.middleware.EmailVerificationMiddleware", "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 ROOT_URLCONF = "config.urls"
 WSGI_APPLICATION = "config.wsgi.application"
@@ -70,3 +70,5 @@ EMAIL_USE_TLS = os.environ.get("SMTP_STARTTLS") == "1"
 EMAIL_USE_SSL = os.environ.get("SMTP_SSL") == "1"
 DEFAULT_FROM_EMAIL = os.environ.get("SMTP_FROM", "webmaster@localhost")
 EMAIL_TIMEOUT = 10
+
+VERIFY_EXISTING_EMAIL = os.environ.get("VERIFY_EXISTING_EMAIL", "1") == "1"

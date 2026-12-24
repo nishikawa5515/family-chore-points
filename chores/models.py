@@ -13,6 +13,13 @@ class Member(AbstractUser):
 
     role = models.CharField(max_length=6, choices=Role, default=Role.CHILD)
 
+    verified_email = models.EmailField(blank=True, default="")
+    verification_sent_at = models.DateTimeField(null=True)
+
+    @property
+    def needs_email_check(self):
+        return bool(self.email and self.verified_email != self.email.lower())
+
     @property
     def label(self):
         return self.first_name or self.username
@@ -81,3 +88,4 @@ class Invitation(models.Model):
     role = models.CharField(max_length=6, choices=Member.Role)
     nonce = models.UUIDField(unique=True)
     issued_at = models.DateTimeField()
+    verification_sent_at = models.DateTimeField(null=True)

@@ -7,6 +7,8 @@ from chores.models import Report
 urlpatterns = [
     path("login/", LoginView.as_view(authentication_form=accounts.FamilyLoginForm, template_name="chores/login.html"), name="login"),
     path("family/invite/", accounts.invite_child, name="invite_child"),
+    path("family/verify/", accounts.check_account_email, name="check_account_email"),
+    path("join/confirm/<str:token>/", accounts.confirm_email, name="confirm_email"),
     path("join/<str:token>/", accounts.join, name="join"),
     path("logout/", LogoutView.as_view(), name="logout"),
     path("", views.home, name="home"),

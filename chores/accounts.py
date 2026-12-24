@@ -1,4 +1,5 @@
 from datetime import timedelta
+from hashlib import sha256
 from smtplib import SMTPException
 from uuid import uuid4
 
@@ -23,6 +24,8 @@ from .views import require_parent
 
 INVITE_SALT = "chores.family-invitation"
 LIFETIME = timedelta(days=3)
+CHECK_LIFETIME = timedelta(minutes=30)
+CHECK_SALT = "chores.mailbox-check"
 
 
 class FamilyLoginForm(AuthenticationForm):
@@ -63,52 +66,138 @@ def issue_invitation(email, role):
     return reverse("join", args=[token])
 
 
+def send_check(request, target):
+    """Caller holds the target row lock until the mail handoff is recorded."""
+    now = timezone.now()
+    if not settings.INVITE_EMAIL_ENABLED:
+        raise ValueError("メール送信の設定を準備中です。時間をおいてお試しください。")
+    if target.verification_sent_at and now - target.verification_sent_at < timedelta(minutes=1):
+        raise ValueError("送信済みです。再送は1分後にできます。")
+    target.verification_sent_at = now
+    target.save(update_fields=["verification_sent_at"])
+    kind, identity = ("invite", str(target.nonce)) if isinstance(target, Invitation) else ("member", target.pk)
+    token = signing.dumps([kind, identity, now.isoformat(), email_fingerprint(target.email)], salt=CHECK_SALT)
+    link = request.build_absolute_uri(reverse("confirm_email", args=[token]))
+    sent = send_mail(
+        "お手伝い帳のメールアドレス確認",
+        f"お手伝い帳でこのメールアドレスを使うには、30分以内に次のリンクを開いてください。\n\n{link}"
+        "\n\n心当たりがない場合は、このメールを破棄してください。",
+        settings.DEFAULT_FROM_EMAIL, [target.email],
+    )
+    if sent != 1:
+        raise SMTPException("SMTP handoff failed")
+
+
+def email_fingerprint(email):
+    return sha256(email.lower().encode("utf-8")).hexdigest()
+
+
+def get_invite(token):
+    try:
+        nonce = signing.loads(token, salt=INVITE_SALT, max_age=LIFETIME)
+    except signing.BadSignature:
+        raise Http404("招待が無効か期限切れです。")
+    invite = Invitation.objects.select_for_update().filter(
+        nonce=nonce, issued_at__gt=timezone.now() - LIFETIME,
+    ).first()
+    if not invite:
+        raise Http404("招待が無効か使用済みです。")
+    return invite
+
+
+def mail_error(error):
+    return str(error) if isinstance(error, ValueError) else "メールを送信できませんでした。時間をおいて再度お試しください。"
+
+
 @login_required
 @never_cache
 @require_http_methods(["GET", "POST"])
 def invite_child(request):
     require_parent(request.user)
     form = InviteForm(request.POST if request.method == "POST" else None)
-    link = ""
     if request.method == "POST" and form.is_valid():
-        email = form.cleaned_data["email"]
         try:
-            link = request.build_absolute_uri(issue_invitation(email, Member.Role.CHILD))
-        except ValueError as exc:
-            form.add_error("email", str(exc))
+            with transaction.atomic():
+                issue_invitation(form.cleaned_data["email"], Member.Role.CHILD)
+                invite = Invitation.objects.select_for_update().get(email=form.cleaned_data["email"].lower())
+                send_check(request, invite)
+        except (ValueError, OSError, SMTPException) as exc:
+            form.add_error(None, mail_error(exc))
         else:
-            if settings.INVITE_EMAIL_ENABLED:
-                try:
-                    send_mail("お手伝い帳への招待", f"3日以内に開き、パスワードを設定してください。\n{link}",
-                              settings.DEFAULT_FROM_EMAIL, [email])
-                except (OSError, SMTPException):
-                    messages.error(request, "メールを送信できませんでした。招待リンクを本人に渡してください。")
-                else:
-                    messages.success(request, "招待メールを送信しました。")
-    return render(request, "chores/invite.html", {"form": form, "link": link})
+            messages.success(request, "招待先に確認メールを送りました。")
+            return redirect("invite_child")
+    return render(request, "chores/invite.html", {"form": form})
 
 
 @never_cache
 @require_http_methods(["GET", "POST"])
 def join(request, token):
-    try:
-        nonce = signing.loads(token, salt=INVITE_SALT, max_age=LIFETIME)
-    except signing.BadSignature:
-        raise Http404("招待が無効か期限切れです。")
+    # Older, shareable invitation links can only request delivery to the invited mailbox.
     with transaction.atomic():
-        invite = Invitation.objects.select_for_update().filter(
-            nonce=nonce, issued_at__gt=timezone.now() - LIFETIME,
-        ).first()
-        if not invite:
-            raise Http404("招待が無効か使用済みです。")
-        member = Member(email=invite.email, username="family-" + uuid4().hex, role=invite.role)
+        invite = get_invite(token)
+        if request.method == "POST":
+            request_check(request, invite)
+    return render(request, "chores/check_email.html", {"email": invite.email})
+
+
+def request_check(request, target):
+    try:
+        with transaction.atomic():
+            send_check(request, target)
+    except (ValueError, OSError, SMTPException) as exc:
+        messages.error(request, mail_error(exc))
+    else:
+        messages.success(request, "確認メールを送りました。受信箱を確認してください。")
+
+
+@login_required
+@never_cache
+@require_http_methods(["GET", "POST"])
+def check_account_email(request):
+    with transaction.atomic():
+        member = Member.objects.select_for_update().get(pk=request.user.pk)
+        if not member.needs_email_check:
+            return redirect("home")
+        if request.method == "POST":
+            request_check(request, member)
+    return render(request, "chores/check_email.html", {"email": member.email})
+
+
+@never_cache
+@require_http_methods(["GET", "POST"])
+def confirm_email(request, token):
+    try:
+        kind, identity, stamp, address = signing.loads(token, salt=CHECK_SALT, max_age=CHECK_LIFETIME)
+    except signing.BadSignature:
+        raise Http404("確認リンクの期限が切れたか、無効です。")
+    with transaction.atomic():
+        if kind == "invite":
+            target = Invitation.objects.select_for_update().filter(
+                nonce=identity, issued_at__gt=timezone.now() - LIFETIME,
+            ).first()
+        elif kind == "member":
+            target = Member.objects.select_for_update().filter(pk=identity, is_active=True).first()
+        else:
+            raise Http404
+        if (not target or not target.verification_sent_at
+                or target.verification_sent_at.isoformat() != stamp
+                or email_fingerprint(target.email) != address):
+            raise Http404("確認リンクが無効か使用済みです。")
+        if kind == "member":
+            if request.method == "POST":
+                target.verified_email = target.email.lower()
+                target.verification_sent_at = None
+                target.save(update_fields=["verified_email", "verification_sent_at"])
+                messages.success(request, "メールアドレスを確認しました。")
+                return redirect("home" if request.user.pk == target.pk else "login")
+            return render(request, "chores/confirm_email.html", {"email": target.email})
+        member = Member(email=target.email, verified_email=target.email.lower(),
+                        username="family-" + uuid4().hex, role=target.role)
         form = RegistrationForm(member, request.POST if request.method == "POST" else None)
         if request.method == "POST" and form.is_valid():
             member.first_name = form.cleaned_data["name"]
             form.save()
-            invite.delete()
-            messages.success(request, "登録しました。メールアドレスとパスワードでログインしてください。")
+            target.delete()
+            messages.success(request, "メールアドレスを確認して登録しました。ログインしてください。")
             return redirect("login")
-    response = render(request, "chores/join.html", {"form": form, "invite": invite})
-    response["Referrer-Policy"] = "same-origin"
-    return response
+        return render(request, "chores/join.html", {"form": form, "invite": target})

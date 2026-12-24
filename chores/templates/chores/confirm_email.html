@@ -1,0 +1,3 @@
+{% extends 'chores/base.html' %}{% block title %}メールアドレスの確認{% endblock %}
+{% block content %}<section class="panel"><h1>メールアドレスの確認</h1><p>{{ email }}</p>
+<form method="post" class="actions">{% csrf_token %}<button>このアドレスを確認する</button></form></section>{% endblock %}
