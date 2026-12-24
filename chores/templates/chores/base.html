@@ -17,6 +17,6 @@
 {% if user.is_parent %}<a href="{% url 'catalog' %}" {% if route == 'catalog' or route == 'edit_chore' or route == 'new_chore' %}aria-current="page"{% endif %}>お手伝い</a>{% endif %}
 <a href="{% url 'history' %}" {% if route == 'history' %}aria-current="page"{% endif %}>報告履歴</a>
 <a href="{% url 'settlements' %}" {% if route == 'settlements' or route == 'mark_paid' %}aria-current="page"{% endif %}>月末精算</a>
-{% endwith %}</div></nav>{% endif %}
+<a href="{% url 'family_modes' %}" {% if route == 'family_modes' %}aria-current="page"{% endif %}>アカウント</a>{% endwith %}</div></nav>{% endif %}
 <main>{% url 'review_inbox' as review_inbox %}{% if review_inbox %}<p class="notice"><a href="{{ review_inbox }}">テストで送ったメール</a></p>{% endif %}{% for message in messages %}<p class="notice" role="status">{{ message }}</p>{% endfor %}{% block content %}{% endblock %}</main>
 </body></html>

@@ -11,6 +11,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from .accounts import issue_invitation
+from .test_mfa import email_login
 from .models import Household, Invitation, Member
 
 
@@ -38,7 +39,7 @@ class RegistrationTests(TestCase):
         self.assertRedirects(self.client.post(confirm, self.data), reverse("login"))
         self.assertEqual(self.client.get(confirm).status_code, 404)
         self.assertEqual(self.client.get(parent_url).status_code, 404)
-        self.client.post(reverse("login"), {"username": "PARENT@example.org", "password": self.data["new_password1"]})
+        email_login(self, Member.objects.get(email="parent@example.org"))
         self.assertContains(self.client.get("/"), "子どもを招待")
         response = self.client.post(reverse("invite_child"), {"email": "Child@example.org"}, follow=True)
         child_url = self.mailed_path()
@@ -50,7 +51,7 @@ class RegistrationTests(TestCase):
         self.assertEqual(child.household, self.household)
         self.assertEqual(child.role, Member.Role.CHILD)
         self.assertEqual(child.verified_email, child.email)
-        self.client.post(reverse("login"), {"username": child.email, "password": self.data["new_password1"]})
+        email_login(self, child)
         self.assertEqual(self.client.get(reverse("invite_child")).status_code, 403)
 
     def test_only_registered_email_can_log_in(self):
@@ -60,11 +61,10 @@ class RegistrationTests(TestCase):
         url = reverse("login")
         self.assertContains(self.client.get(url), 'type="email"')
         for identifier in (member.first_name, member.username, "missing@example.org"):
-            response = self.client.post(url, {"username": identifier, "password": password})
-            self.assertEqual(response.status_code, 200)
+            self.client.post(url, {"username": identifier, "method": "email"})
             self.assertNotIn("_auth_user_id", self.client.session)
-        self.assertRedirects(self.client.post(url, {"username": " ACTUAL@example.org ", "password": password}),
-                             reverse("home"), fetch_redirect_response=False)
+        self.assertEqual(len(mail.outbox), 0)
+        email_login(self, Member.objects.get(pk=member.pk))
         self.assertEqual(self.client.session["_auth_user_id"], str(member.pk))
 
     def test_email_is_unique_but_display_name_can_repeat(self):

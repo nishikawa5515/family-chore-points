@@ -1,26 +1,27 @@
 from datetime import timedelta
 from hashlib import sha256
+from secrets import randbelow
 from smtplib import SMTPException
 from uuid import uuid4
 
 from django import forms
 from django.conf import settings
 from django.contrib import messages
-from django.contrib.auth import authenticate
 from django.contrib.auth.decorators import login_required
-from django.contrib.auth.forms import SetPasswordForm
 from django.core import signing
 from django.core.mail import send_mail
-from django.db import IntegrityError, connection, transaction
+from django.db import connection, transaction
 from django.http import Http404
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.crypto import constant_time_compare, salted_hmac
+from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from .db_scope import bind_household, household_for, set_local
-from .models import Household, Invitation, Member
+from .models import Household, Invitation, Member, ParentSignup
 from .views import require_parent
 
 INVITE_SALT = "chores.family-invitation"
@@ -29,49 +30,38 @@ CHECK_LIFETIME = timedelta(minutes=30)
 CHECK_SALT = "chores.mailbox-check"
 
 
-class FamilyLoginForm(forms.Form):
-    username = forms.EmailField(label="メールアドレス", max_length=254,
-                                widget=forms.EmailInput(attrs={"autocomplete": "username", "autofocus": True}))
-    password = forms.CharField(label="パスワード", strip=False,
-                               widget=forms.PasswordInput(attrs={"autocomplete": "current-password"}))
-
-    def __init__(self, request=None, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.request = request
-        self.user = None
-
-    @transaction.atomic
-    def clean(self):
-        data = super().clean()
-        if "username" not in data or "password" not in data:
-            return data
-        bind_household("email", data["username"])
-        try:
-            member = Member.objects.get(email__iexact=data["username"])
-        except Member.DoesNotExist:
-            # Match Django's password hashing cost for an unknown account.
-            Member().set_password(data["password"])
-        else:
-            self.user = authenticate(self.request, username=member.username, password=data["password"])
-        if self.user is None:
-            raise forms.ValidationError("メールアドレスまたはパスワードを確認してください。", code="invalid_login")
-        return data
-
-    def get_user(self):
-        return self.user
-
-
 class InviteForm(forms.Form):
     email = forms.EmailField(label="子どものメールアドレス", max_length=254)
 
 
-class RegistrationForm(SetPasswordForm):
+class RegistrationForm(forms.Form):
     name = forms.CharField(label="表示名", max_length=80)
-    field_order = ["name", "new_password1", "new_password2"]
 
 
 class AddressUnavailable(ValueError):
     pass
+
+
+def registered_family(email):
+    if connection.vendor == "postgresql":
+        return household_for("email", email)
+    return Member.objects.filter(email__iexact=email).values_list("household_id", flat=True).first()
+
+
+def eligible_parent(email, family):
+    if connection.vendor == "postgresql":
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT public.eligible_invited_parent(%s,%s)", [email, family])
+            return cursor.fetchone()[0]
+    parent = Member.objects.filter(email__iexact=email, is_active=True, role=Member.Role.PARENT).exclude(household_id=family).first()
+    return parent is not None and not parent.child_modes.filter(household_id=family, is_active=True).exists()
+
+
+def lock_registration(email):
+    # One mailbox can have invitations from several families.
+    if connection.vendor == "postgresql":
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [email.lower()])
 
 
 @transaction.atomic
@@ -83,20 +73,13 @@ def issue_invitation(email, role, household):
             raise ValueError("親アカウントは登録済みです。")
         Invitation.objects.filter(household=household, role=Member.Role.PARENT).exclude(email=email).delete()
     now = timezone.now()
-    try:
-        with transaction.atomic():
-            invite, created = Invitation.objects.select_for_update().get_or_create(
-                email=email, defaults={"nonce": uuid4(), "role": role, "household": household, "issued_at": now}
-            )
-    except IntegrityError as exc:
-        # An invite owned by another household is invisible to the web role.
-        if getattr(getattr(exc.__cause__, "diag", None), "constraint_name", None) == "chores_invitation_email_key":
-            raise AddressUnavailable("このメールアドレスには別の招待があります。") from exc
-        raise
-    registered = (household_for("email", email) is not None if connection.vendor == "postgresql"
-                  else Member.objects.filter(email__iexact=email).exists())
-    if registered:
+    if registered_family(email) is not None and not (
+        role == Member.Role.CHILD and eligible_parent(email, household.pk)
+    ):
         raise AddressUnavailable("このメールアドレスは登録済みです。")
+    invite, created = Invitation.objects.select_for_update().get_or_create(
+        email=email, household=household, defaults={"nonce": uuid4(), "role": role, "issued_at": now}
+    )
     if not created:
         if invite.household_id != household.pk or invite.role != role:
             raise AddressUnavailable("このメールアドレスには別の招待が発行されています。")
@@ -116,11 +99,14 @@ def send_check(request, target):
         raise ValueError("送信済みです。再送は1分後にできます。")
     target.verification_sent_at = now
     target.save(update_fields=["verification_sent_at"])
-    kind, identity = ("invite", str(target.nonce)) if isinstance(target, Invitation) else ("member", target.pk)
+    if isinstance(target, Invitation):
+        kind, identity = "invite", str(target.nonce)
+    else:
+        kind, identity = "member", target.pk
     token = signing.dumps([kind, identity, now.isoformat(), email_fingerprint(target.email)], salt=CHECK_SALT)
     link = request.build_absolute_uri(reverse("confirm_email", args=[token]))
     sent = send_mail(
-        "お手伝い通帳のメールアドレス確認",
+        ("【テスト】" if settings.IS_TEST_ENVIRONMENT else "") + "お手伝い通帳のメールアドレス確認",
         f"お手伝い通帳でこのメールアドレスを使うには、30分以内に次のリンクを開いてください。\n\n{link}"
         "\n\n心当たりがない場合は、このメールを破棄してください。",
         settings.DEFAULT_FROM_EMAIL, [target.email],
@@ -161,7 +147,7 @@ def invite_child(request):
         try:
             with transaction.atomic():
                 issue_invitation(form.cleaned_data["email"], Member.Role.CHILD, request.user.household)
-                invite = Invitation.objects.select_for_update().get(email=form.cleaned_data["email"].lower())
+                invite = Invitation.objects.select_for_update().get(email=form.cleaned_data["email"].lower(), household_id=request.user.household_id)
                 send_check(request, invite)
         except AddressUnavailable:
             pass
@@ -241,13 +227,127 @@ def confirm_email(request, token):
                 messages.success(request, "メールアドレスを確認しました。")
                 return redirect("home" if request.user.pk == target.pk else "login")
             return render(request, "chores/confirm_email.html", {"email": target.email})
-        member = Member(email=target.email, verified_email=target.email.lower(),
-                        username="family-" + uuid4().hex, role=target.role, household_id=target.household_id)
-        form = RegistrationForm(member, request.POST if request.method == "POST" else None)
+        lock_registration(target.email)
+        if registered_family(target.email) is not None:
+            if target.role != Member.Role.CHILD or not eligible_parent(target.email, target.household_id):
+                raise Http404("この招待は利用できません。")
+            from .family import accept_child_mode
+            return accept_child_mode(request, target)
+        else:
+            member = Member(role=target.role, household_id=target.household_id)
+        member.email = member.verified_email = target.email.lower()
+        member.username = "family-" + uuid4().hex
+        form = RegistrationForm(request.POST if request.method == "POST" else None)
         if request.method == "POST" and form.is_valid():
             member.first_name = form.cleaned_data["name"]
-            form.save()
+            member.set_unusable_password()
+            member.save()
             target.delete()
             messages.success(request, "メールアドレスを確認して登録しました。ログインしてください。")
             return redirect("login")
-        return render(request, "chores/join.html", {"form": form, "invite": target})
+        return render(request, "chores/join.html", {"form": form, "member": member})
+
+
+def new_signup_household(ticket):
+    if connection.vendor == "postgresql":
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT public.start_signup_household(%s)", [ticket.nonce])
+            family_id = cursor.fetchone()[0]
+    else:
+        family_id = Household.objects.create(code=str(ticket.nonce)).pk
+        Invitation.objects.create(email=ticket.email, household_id=family_id, role=Member.Role.PARENT,
+                                  nonce=ticket.nonce, issued_at=timezone.now())
+    set_local("chores.household", family_id)
+    set_local("chores.confirmed_invite", ticket.nonce)
+    return family_id
+
+
+class SignupForm(forms.Form):
+    email = forms.EmailField(label="親のメールアドレス", max_length=254)
+
+
+class SignupCodeForm(RegistrationForm):
+    code = forms.RegexField(label="メールの6桁コード", regex=r"^[0-9]{6}$", max_length=6,
+                           widget=forms.TextInput(attrs={"autocomplete": "one-time-code", "inputmode": "numeric"}))
+    remember = forms.BooleanField(label="この端末でログインを記憶する（30日間）", required=False)
+
+
+def signup_digest(nonce, code):
+    return salted_hmac("chores.signup-code", str(nonce) + code, algorithm="sha256").hexdigest()
+
+
+@never_cache
+@require_http_methods(["GET", "POST"])
+@transaction.atomic
+def signup(request):
+    form = SignupForm(request.POST if request.method == "POST" else None)
+    if form.is_valid():
+        email = form.cleaned_data["email"].lower()
+        set_local("chores.signup_email", email)
+        lock_registration(email)
+        previous = request.session.get("parent_signup", {})
+        browser_nonce = previous.get("nonce") if previous.get("email") == email else None
+        if registered_family(email) is None and settings.INVITE_EMAIL_ENABLED:
+            ticket, _ = ParentSignup.objects.select_for_update().get_or_create(email=email)
+            now = timezone.now()
+            if (not ticket.blocked_until or ticket.blocked_until <= now) and (
+                    not ticket.verification_sent_at or now - ticket.verification_sent_at >= timedelta(minutes=1)):
+                code = f"{randbelow(1000000):06d}"
+                nonce = uuid4()
+                subject = ("【テスト】" if settings.IS_TEST_ENVIRONMENT else "") + "お手伝い通帳の親登録コード"
+                try:
+                    sent = send_mail(subject, f"親アカウントの登録コードは {code} です。5分以内に登録画面に入力してください。",
+                                     settings.DEFAULT_FROM_EMAIL, [email])
+                except (OSError, SMTPException):
+                    sent = 0
+                if sent:
+                    ticket.nonce = nonce
+                    ticket.code_digest = signup_digest(nonce, code)
+                    ticket.verification_sent_at = now
+                    ticket.save(update_fields=["nonce", "verification_sent_at", "code_digest"])
+                    browser_nonce = str(nonce)
+        request.session["parent_signup"] = {"email": email, "nonce": browser_nonce}
+        return redirect("signup_code")
+    return render(request, "chores/signup.html", {"form": form})
+
+
+@never_cache
+@sensitive_post_parameters("code")
+@require_http_methods(["GET", "POST"])
+@transaction.atomic
+def signup_code(request):
+    from .mfa import complete_login
+    from .models import AccountAuthenticator
+    pending = request.session.get("parent_signup")
+    if not pending:
+        return redirect("signup")
+    form = SignupCodeForm(request.POST if request.method == "POST" else None)
+    if form.is_valid():
+        email = pending["email"]
+        set_local("chores.signup_email", email)
+        lock_registration(email)
+        ticket = ParentSignup.objects.select_for_update().filter(email=email, nonce=pending["nonce"]).first()
+        now = timezone.now()
+        if (ticket and ticket.verification_sent_at and now - ticket.verification_sent_at < timedelta(minutes=5)
+                and (not ticket.blocked_until or now >= ticket.blocked_until)):
+            if constant_time_compare(ticket.code_digest, signup_digest(ticket.nonce, form.cleaned_data["code"])):
+                if registered_family(email) is not None:
+                    return redirect("login")
+                member = Member(username="family-" + uuid4().hex, role=Member.Role.PARENT, email=email, verified_email=email,
+                                first_name=form.cleaned_data["name"], household_id=new_signup_household(ticket))
+                member.set_unusable_password()
+                member.save()
+                Invitation.objects.get(nonce=ticket.nonce).delete()
+                ticket.delete()
+                set_local("chores.actor", member.pk)
+                device = AccountAuthenticator.objects.create(member=member)
+                return complete_login(request, {"proofs": ["email"], "remember": form.cleaned_data["remember"],
+                                                "next": reverse("home")}, member, device)
+            ticket.failures += 1
+            if ticket.failures >= 5:
+                ticket.blocked_until = now + timedelta(minutes=5)
+                ticket.failures = 0
+                ticket.code_digest = ""
+            ticket.save(update_fields=["failures", "blocked_until", "code_digest"])
+        form.add_error("code", "コードを確認してください。登録済みの場合はログインしてください。")
+    return render(request, "chores/signup_code.html", {"form": form, "email": pending["email"]})

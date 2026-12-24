@@ -1,0 +1,6 @@
+{% extends 'chores/base.html' %}{% block title %}ログインの確認{% endblock %}
+{% block content %}<section class="panel"><h1>{% if method == 'app' %}認証アプリのコード{% else %}メールの確認コード{% endif %}</h1>
+<p>{% if method == 'app' %}登録した認証アプリに表示されている6桁の数字を入力してください。{% else %}登録済みの {{ email }} に送られる6桁の数字を5分以内に入力してください。{% endif %}</p>
+<form method="post" class="fields">{% csrf_token %}{{ form.as_p }}<button>確認して進む</button></form>
+{% if method == 'email' %}<form method="post">{% csrf_token %}<button class="quiet" name="resend" value="1">メールを再送</button></form>{% endif %}
+<p><a href="{% url 'login' %}">ログイン方法を選び直す</a></p></section>{% endblock %}

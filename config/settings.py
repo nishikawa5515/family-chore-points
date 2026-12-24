@@ -6,7 +6,10 @@ from django.core.exceptions import ImproperlyConfigured
 BASE_DIR = Path(__file__).resolve().parent.parent
 # Local HTTP development is opt-in. Production must supply its own secret and DB.
 DEBUG = os.environ.get("DJANGO_DEV") == "1"
-IS_TEST_ENVIRONMENT = DEBUG
+IS_TEST_ENVIRONMENT = DEBUG or os.environ.get("APP_ENVIRONMENT") == "staging"
+MFA_ENCRYPTION_KEY = os.environ.get("MFA_ENCRYPTION_KEY", "")
+if not DEBUG and not MFA_ENCRYPTION_KEY:
+    raise ImproperlyConfigured("MFA_ENCRYPTION_KEY is required for authenticator setup.")
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY") or ("local-development-only" if DEBUG else "")
 if not SECRET_KEY:
     raise ImproperlyConfigured("Set DJANGO_SECRET_KEY or use DJANGO_DEV=1 locally.")
@@ -19,7 +22,7 @@ MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware", "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware", "chores.db_scope.HouseholdScopeMiddleware", "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware", "django.contrib.auth.middleware.AuthenticationMiddleware",
-    "django.contrib.messages.middleware.MessageMiddleware", "chores.middleware.EmailVerificationMiddleware", "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    "django.contrib.messages.middleware.MessageMiddleware", "chores.mfa.AccountSecurityMiddleware", "chores.middleware.EmailVerificationMiddleware", "chores.family.FamilyModeMiddleware", "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 ROOT_URLCONF = "config.urls"
 WSGI_APPLICATION = "config.wsgi.application"
@@ -40,6 +43,7 @@ else:
         "USER": os.environ.get("PGUSER", "family_points"), "PASSWORD": os.environ.get("PGPASSWORD", ""),
         "HOST": os.environ.get("PGHOST", "127.0.0.1"), "PORT": os.environ.get("PGPORT", "5432"),
     }}
+AUTHENTICATION_BACKENDS = ["chores.mfa.MailboxBackend"]
 AUTH_USER_MODEL = "chores.Member"
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation." + validator} for validator in (

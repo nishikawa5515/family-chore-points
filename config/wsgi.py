@@ -9,7 +9,7 @@ from django.conf import settings
 from django.db import connection
 from chores.db_scope import verify_web_role
 
-if not settings.IS_TEST_ENVIRONMENT:
+if not settings.DEBUG:
     try:
         verify_web_role()
     finally:

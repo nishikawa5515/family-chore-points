@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 import re
 
+from cryptography.fernet import Fernet
 from django.core import mail
 from django.db import DatabaseError, connection, transaction
 from django.test import TestCase, override_settings
@@ -45,9 +46,14 @@ class WebRoleTests(TestCase):
             cursor.execute(f"SET LOCAL ROLE {self.role}")
 
     def login(self, member):
-        self.assertEqual(self.client.post(reverse("login"), {"username": member.email,
-                         "password": self.password}).status_code, 302)
+        from .test_mfa import email_login
+        email_login(self, member)
         self.assertEqual(self.client.get(reverse("home")).status_code, 200)
+
+    @override_settings(MFA_ENCRYPTION_KEY=Fernet.generate_key())
+    def test_parent_mfa_as_web_role(self):
+        from .test_mfa import enroll_and_login
+        enroll_and_login(self, self.parent)
 
     def test_unfiltered_reads_and_writes(self):
         verify_web_role()
@@ -87,10 +93,52 @@ class WebRoleTests(TestCase):
                                                "new_password2": self.password}).status_code, 302)
         self.login(self.parent)
         self.client.post(reverse("invite_child"), {"email": "other@example.test"})
-        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[-1].to, ["other@example.test"])
         self.client.post(reverse("invite_child"), {"email": "new@example.test"})
-        self.assertEqual(len(mail.outbox), 2)
+        self.assertEqual(mail.outbox[-1].to, ["new@example.test"])
         self.assertEqual(self.client.post(reverse("logout")).status_code, 302)
         path = urlsplit(re.search(r"https?://\S+", mail.outbox[-1].body)[0]).path
         self.assertEqual(self.client.post(path, {"name": "子", "new_password1": self.password,
                                                "new_password2": self.password}).status_code, 302)
+
+    def test_self_signup_and_invited_parent_use_scoped_child_mode(self):
+        from .test_family_modes import mailed_path
+        self.client.post(reverse("signup"), {"email": "newparent@example.test"})
+        from .test_mfa import mailed_code
+        self.assertRedirects(self.client.post(reverse("signup_code"), {"name": "新しい家庭", "code": mailed_code()}), reverse("security"))
+        self.client.post(reverse("logout"))
+        bind_household("email", "newparent@example.test")
+        guest = Member.objects.get(email="newparent@example.test")
+        self.assertNotEqual(guest.household_id, self.home.pk)
+        self.login(self.parent)
+        self.client.post(reverse("invite_child"), {"email": guest.email})
+        confirm = mailed_path()
+        self.login(guest)
+        self.assertContains(self.client.get(confirm), "子どもとして参加")
+        self.assertRedirects(self.client.post(confirm), reverse("home"))
+        child_pk = self.client.session["child_mode"]
+        self.assertContains(self.client.get("/"), self.task.name)
+        self.assertEqual(self.client.get(reverse("invite_child")).status_code, 403)
+        self.assertEqual(self.client.post(reverse("report", args=[self.task.pk]), {"submission": uuid4()}).status_code, 302)
+        request_url = reverse("request_leave", args=[child_pk])
+        from .models import MailChallenge
+        bind_household("member", guest.pk)
+        set_local("chores.actor", guest.pk)
+        MailChallenge.objects.filter(member=guest).update(sent_at=None)
+        self.client.post(request_url, {"send": "1"})
+        code = re.search(r"\b[0-9]{6}\b", mail.outbox[-1].body)[0]
+        self.assertRedirects(self.client.post(request_url, {"code": code}), reverse("family_modes"))
+        self.client.post(reverse("family_modes"), {"member": guest.pk})
+        self.assertNotContains(self.client.get("/"), self.task.name)
+        self.client.logout()
+        from .models import MailChallenge
+        bind_household("member", self.parent.pk)
+        set_local("chores.actor", self.parent.pk)
+        MailChallenge.objects.filter(member=self.parent).update(sent_at=None)
+        self.login(self.parent)
+        approve_url = reverse("approve_leave", args=[child_pk])
+        MailChallenge.objects.filter(member=self.parent).update(sent_at=None)
+        self.client.post(approve_url, {"send": "1"})
+        code = re.search(r"\b[0-9]{6}\b", mail.outbox[-1].body)[0]
+        self.assertRedirects(self.client.post(approve_url, {"code": code}), reverse("family_modes"))
+        self.assertFalse(Member.objects.get(pk=child_pk).is_active)

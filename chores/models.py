@@ -1,3 +1,5 @@
+from uuid import uuid4
+
 from django.contrib.auth.models import AbstractUser
 from django.core.validators import MinValueValidator
 from django.db import models
@@ -18,6 +20,11 @@ class Member(AbstractUser):
     household = models.ForeignKey(Household, on_delete=models.PROTECT)
     role = models.CharField(max_length=6, choices=Role, default=Role.CHILD)
 
+    login_owner = models.ForeignKey("self", null=True, on_delete=models.PROTECT, related_name="child_modes")
+    leave_requested_at = models.DateTimeField(null=True)
+    left_at = models.DateTimeField(null=True)
+    leave_approved_by = models.ForeignKey("self", null=True, on_delete=models.PROTECT, related_name="approved_departures")
+
     verified_email = models.EmailField(blank=True, default="")
     verification_sent_at = models.DateTimeField(null=True)
 
@@ -25,6 +32,10 @@ class Member(AbstractUser):
 
     class Meta(AbstractUser.Meta):
         constraints = [
+            models.CheckConstraint(condition=models.Q(login_owner__isnull=True) | models.Q(role="child", email=""),
+                                   name="linked_roles_are_children"),
+            models.UniqueConstraint(fields=["login_owner", "household"], condition=models.Q(is_active=True),
+                                    name="one_active_linked_child"),
             models.UniqueConstraint(fields=["household"], condition=models.Q(role="parent"),
                                     name="one_parent_per_household"),
             models.UniqueConstraint(models.functions.Lower("email"), condition=~models.Q(email=""),
@@ -100,9 +111,40 @@ class Settlement(models.Model):
 
 
 class Invitation(models.Model):
-    email = models.EmailField(unique=True)
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["email", "household"], name="one_invite_per_household_email")]
+
+    email = models.EmailField()
     household = models.ForeignKey(Household, on_delete=models.PROTECT)
     role = models.CharField(max_length=6, choices=Member.Role)
     nonce = models.UUIDField(unique=True)
     issued_at = models.DateTimeField()
     verification_sent_at = models.DateTimeField(null=True)
+
+
+class AccountAuthenticator(models.Model):
+    member = models.OneToOneField(Member, primary_key=True, on_delete=models.CASCADE)
+    secret = models.BinaryField(default=bytes)
+    last_step = models.BigIntegerField(default=-1)
+    require_both = models.BooleanField(default=False)
+    offered = models.BooleanField(default=False)
+    version = models.UUIDField(default=uuid4)
+    failures = models.PositiveSmallIntegerField(default=0)
+    blocked_until = models.DateTimeField(null=True)
+
+
+class ParentSignup(models.Model):
+    email = models.EmailField(primary_key=True)
+    code_digest = models.CharField(max_length=64, default="")
+    failures = models.PositiveSmallIntegerField(default=0)
+    blocked_until = models.DateTimeField(null=True)
+    nonce = models.UUIDField(unique=True, default=uuid4)
+    verification_sent_at = models.DateTimeField(null=True)
+
+
+class MailChallenge(models.Model):
+    member = models.OneToOneField(Member, primary_key=True, on_delete=models.CASCADE)
+    digest = models.CharField(max_length=64, default="")
+    sent_at = models.DateTimeField(null=True)
+    failures = models.PositiveSmallIntegerField(default=0)
+    blocked_until = models.DateTimeField(null=True)
