@@ -1,0 +1,96 @@
+from datetime import date
+from pathlib import Path
+from unittest import skipUnless
+from urllib.parse import urlsplit
+from uuid import uuid4
+import re
+
+from django.core import mail
+from django.db import DatabaseError, connection, transaction
+from django.test import TestCase, override_settings
+from django.urls import reverse
+
+from .accounts import issue_invitation
+from .db_scope import bind_household, set_local, verify_web_role
+from .models import Chore, Household, Member, Report, Settlement
+
+
+@skipUnless(connection.vendor == "postgresql", "PostgreSQL行レベルセキュリティを検証します。")
+@override_settings(INVITE_EMAIL_ENABLED=True)
+class WebRoleTests(TestCase):
+    password = "Example-private-password-312"
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.home = Household.objects.create(code="rls-home")
+        cls.other = Household.objects.create(code="rls-other")
+        cls.parent = Member.objects.create_user("owner", email="owner@example.test", verified_email="owner@example.test",
+                                               household=cls.home, role="parent", password=cls.password)
+        cls.child = Member.objects.create_user("kid", email="kid@example.test", verified_email="kid@example.test",
+                                              household=cls.home, password=cls.password)
+        cls.foreign = Chore.objects.create(household=cls.other, name="別の家庭のお手伝い", points=5)
+        cls.task = Chore.objects.create(household=cls.home, name="そうじ", points=10)
+        cls.payment = Settlement.objects.create(child=cls.child, month=date(2025, 1, 1), amount=20)
+        cls.link = issue_invitation("other@example.test", Member.Role.PARENT, cls.other)
+        cls.role = "test_web_" + uuid4().hex
+        grants = Path(__file__).resolve().parents[1] / "deploy" / "postgres-web-grants.sql"
+        statements = "\n".join(line for line in grants.read_text().splitlines() if not line.startswith(("--", "\\")))
+        with connection.cursor() as cursor:
+            cursor.execute(f"CREATE ROLE {cls.role} NOSUPERUSER NOBYPASSRLS")
+            cursor.execute(f"GRANT {cls.role} TO CURRENT_USER")
+            cursor.execute(statements.replace(':"web_role"', cls.role))
+
+    def setUp(self):
+        with connection.cursor() as cursor:
+            cursor.execute(f"SET LOCAL ROLE {self.role}")
+
+    def login(self, member):
+        self.assertEqual(self.client.post(reverse("login"), {"username": member.email,
+                         "password": self.password}).status_code, 302)
+        self.assertEqual(self.client.get(reverse("home")).status_code, 200)
+
+    def test_unfiltered_reads_and_writes(self):
+        verify_web_role()
+        set_local("chores.household", None)
+        self.assertFalse(Member.objects.exists())
+        self.assertFalse(Chore.objects.exists())
+        bind_household("member", self.parent.pk)
+        set_local("chores.actor", self.parent.pk)
+        self.assertEqual(list(Chore.objects.values_list("pk", flat=True)), [self.task.pk])
+        self.assertEqual(Chore.objects.filter(pk=self.foreign.pk).update(points=900), 0)
+        with self.assertRaises(DatabaseError), transaction.atomic():
+            Chore.objects.create(household=self.other, points=1, name="invalid")
+        with self.assertRaises(DatabaseError), transaction.atomic():
+            Member.objects.filter(pk=self.child.pk).update(role="parent")
+
+    def test_child_report_parent_approval_and_payment(self):
+        self.login(self.child)
+        self.assertEqual(self.client.post(reverse("report", args=[self.task.pk]),
+                                         {"submission": uuid4()}).status_code, 302)
+        self.assertEqual(self.client.post(reverse("logout")).status_code, 302)
+        self.login(self.parent)
+        self.assertContains(self.client.get("/"), "10 pt 承認")
+        self.assertNotContains(self.client.get("/"), self.foreign.name)
+        record = Report.objects.get()
+        self.assertEqual(self.client.post(reverse("approve", args=[record.pk])).status_code, 302)
+        self.assertEqual(self.client.get("/").context["balance"], 10)
+        self.assertEqual(self.client.post(reverse("edit_chore", args=[self.task.pk]),
+                                         {"name": "おそうじ", "active": "on", "points": 11}).status_code, 302)
+        self.assertEqual(self.client.post(reverse("mark_paid", args=[self.payment.pk])).status_code, 302)
+        self.payment.refresh_from_db()
+        self.assertEqual(self.payment.paid_by_id, self.parent.pk)
+
+    def test_signed_registration_and_invitations(self):
+        self.assertEqual(self.client.post(self.link).status_code, 200)
+        path = urlsplit(re.search(r"https?://\S+", mail.outbox[-1].body)[0]).path
+        self.assertEqual(self.client.post(path, {"name": "親", "new_password1": self.password,
+                                               "new_password2": self.password}).status_code, 302)
+        self.login(self.parent)
+        self.client.post(reverse("invite_child"), {"email": "other@example.test"})
+        self.assertEqual(len(mail.outbox), 1)
+        self.client.post(reverse("invite_child"), {"email": "new@example.test"})
+        self.assertEqual(len(mail.outbox), 2)
+        self.assertEqual(self.client.post(reverse("logout")).status_code, 302)
+        path = urlsplit(re.search(r"https?://\S+", mail.outbox[-1].body)[0]).path
+        self.assertEqual(self.client.post(path, {"name": "子", "new_password1": self.password,
+                                               "new_password2": self.password}).status_code, 302)

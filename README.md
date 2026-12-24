@@ -34,7 +34,7 @@ python manage.py runserver
 
 家族のスマホ → 自宅VMのHTTPS → 同じVMのGunicorn／Django・WhiteNoise → 同じVMのPostgreSQL、という経路です。ログイン、セッション、ポイント履歴、画像、CSS、JavaScript、PWAのマニフェストはすべて自宅VMが提供します。GitHubはソースコードの保管先です。
 
-独自ドメインのAレコードを自宅の固定IPv4に向け、既存のHTTPS公開経路からこのVMに接続します。PostgreSQLはループバックで待ち受けます。アプリ用DBとその所有ユーザーを用意し、.env.example を .env にコピーして認証情報とドメインを設定してください。DJANGO_SECRET_KEY には新しいランダムな値を指定します。以下はアプリのディレクトリで実行します。
+独自ドメインのAレコードを自宅の固定IPv4に向け、既存のHTTPS公開経路からこのVMに接続します。Web用には行レベルセキュリティが有効な非所有者ロールを使います。[DB権限と配置手順](deploy/postgres.md)を参照してください。PostgreSQLはローカル接続で利用します。アプリ用DBとその所有ユーザーを用意し、.env.example を .env にコピーして認証情報とドメインを設定してください。DJANGO_SECRET_KEY には新しいランダムな値を指定します。以下はアプリのディレクトリで実行します。
 
 ```sh
 chmod 600 .env
@@ -44,7 +44,7 @@ set -a
 set +a
 .venv/bin/python manage.py migrate
 .venv/bin/python manage.py collectstatic --noinput
-.venv/bin/gunicorn --bind 127.0.0.1:8000 config.wsgi:application
+# Webサービスは別の非所有者ロールで起動する（deploy/postgres.md）。
 ```
 
 アカウントの作成方法は開発時と共通です。既存のHTTPSリバースプロキシからこのアドレスに接続し、元のHostを渡し、X-Forwarded-Protoをプロキシ側でhttpsに上書きします。GunicornはVMのサービスとして起動します。[同じVMに置くNginxの設定例](deploy/nginx.conf.example)では、ページと静的ファイルを同じドメインから配信します。既存のドメイン名と証明書パスに合わせてください。

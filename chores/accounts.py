@@ -11,7 +11,7 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.forms import SetPasswordForm
 from django.core import signing
 from django.core.mail import send_mail
-from django.db import transaction
+from django.db import IntegrityError, connection, transaction
 from django.http import Http404
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -19,6 +19,7 @@ from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
+from .db_scope import bind_household, household_for, set_local
 from .models import Household, Invitation, Member
 from .views import require_parent
 
@@ -39,10 +40,12 @@ class FamilyLoginForm(forms.Form):
         self.request = request
         self.user = None
 
+    @transaction.atomic
     def clean(self):
         data = super().clean()
         if "username" not in data or "password" not in data:
             return data
+        bind_household("email", data["username"])
         try:
             member = Member.objects.get(email__iexact=data["username"])
         except Member.DoesNotExist:
@@ -80,19 +83,26 @@ def issue_invitation(email, role, household):
             raise ValueError("親アカウントは登録済みです。")
         Invitation.objects.filter(household=household, role=Member.Role.PARENT).exclude(email=email).delete()
     now = timezone.now()
-    invite, created = Invitation.objects.select_for_update().get_or_create(
-        email=email, defaults={"nonce": uuid4(), "role": role, "household": household, "issued_at": now}
-    )
-    if Member.objects.filter(email__iexact=email).exists():
+    try:
+        with transaction.atomic():
+            invite, created = Invitation.objects.select_for_update().get_or_create(
+                email=email, defaults={"nonce": uuid4(), "role": role, "household": household, "issued_at": now}
+            )
+    except IntegrityError as exc:
+        # An invite owned by another household is invisible to the web role.
+        if getattr(getattr(exc.__cause__, "diag", None), "constraint_name", None) == "chores_invitation_email_key":
+            raise AddressUnavailable("このメールアドレスには別の招待があります。") from exc
+        raise
+    registered = (household_for("email", email) is not None if connection.vendor == "postgresql"
+                  else Member.objects.filter(email__iexact=email).exists())
+    if registered:
         raise AddressUnavailable("このメールアドレスは登録済みです。")
     if not created:
-        if (invite.household_id != household.pk or invite.role != role) and invite.issued_at > now - LIFETIME:
+        if invite.household_id != household.pk or invite.role != role:
             raise AddressUnavailable("このメールアドレスには別の招待が発行されています。")
         invite.nonce = uuid4()
-        invite.household = household
-        invite.role = role
         invite.issued_at = now
-        invite.save()
+        invite.save(update_fields=["nonce", "issued_at"])
     token = signing.dumps(str(invite.nonce), salt=INVITE_SALT)
     return reverse("join", args=[token])
 
@@ -128,6 +138,7 @@ def get_invite(token):
         nonce = signing.loads(token, salt=INVITE_SALT, max_age=LIFETIME)
     except signing.BadSignature:
         raise Http404("招待が無効か期限切れです。")
+    bind_household("invite", nonce)
     invite = Invitation.objects.select_for_update().filter(
         nonce=nonce, issued_at__gt=timezone.now() - LIFETIME,
     ).first()
@@ -205,6 +216,8 @@ def confirm_email(request, token):
         raise Http404("確認リンクの期限が切れたか、無効です。")
     with transaction.atomic():
         if kind == "invite":
+            bind_household("invite", identity)
+            set_local("chores.confirmed_invite", identity)
             invites = Invitation.objects.filter(nonce=identity, issued_at__gt=timezone.now() - LIFETIME)
             household_id = invites.values_list("household_id", flat=True).first()
             if household_id is None:
@@ -212,6 +225,7 @@ def confirm_email(request, token):
             Household.objects.select_for_update().get(pk=household_id)
             target = invites.select_for_update().first()
         elif kind == "member":
+            bind_household("member", identity)
             target = Member.objects.select_for_update().filter(pk=identity, is_active=True).first()
         else:
             raise Http404

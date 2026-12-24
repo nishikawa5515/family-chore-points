@@ -87,7 +87,10 @@ def edit_chore(request, pk=None):
     chore = get_object_or_404(Chore, pk=pk, household_id=request.user.household_id) if pk else Chore(household_id=request.user.household_id)
     form = ChoreForm(request.POST if request.method == "POST" else None, instance=chore)
     if request.method == "POST" and form.is_valid():
-        form.save()
+        if chore.pk:
+            form.save(commit=False).save(update_fields=ChoreForm.Meta.fields)
+        else:
+            form.save()
         messages.success(request, "お手伝いを保存しました。")
         return redirect("catalog")
     return render(request, "chores/edit.html", {"form": form, "chore": chore})
