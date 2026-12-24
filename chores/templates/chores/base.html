@@ -2,13 +2,13 @@
 <html lang="ja"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="apple-mobile-web-app-title" content="お手伝い通帳">
-<meta name="theme-color" content="#254b3a"><title>【{{ environment_label }}】{% block title %}ホーム{% endblock %}｜お手伝い通帳</title>
+<meta name="theme-color" content="#254b3a"><title>{% if environment_label %}【{{ environment_label }}】{% endif %}{% block title %}ホーム{% endblock %}｜お手伝い通帳</title>
 <link rel="stylesheet" href="{% static 'chores/app.css' %}">
 <link rel="manifest" href="{% static 'chores/app.webmanifest' %}">
 <link rel="icon" href="{% static 'chores/icon-192.png' %}"><link rel="apple-touch-icon" href="{% static 'chores/icon-192.png' %}">
 </head><body>
 <header class="environment-header{% if is_test_environment %} test-environment{% endif %}"><div class="bar">
-<a class="brand" href="{% url 'home' %}"><img src="{% static 'chores/icon-192.png' %}" width="36" height="36" alt="">お手伝い通帳<span class="environment-label">{{ environment_label }}</span></a>
+<a class="brand" href="{% url 'home' %}"><img src="{% static 'chores/icon-192.png' %}" width="36" height="36" alt="">お手伝い通帳{% if environment_label %}<span class="environment-label">{{ environment_label }}</span>{% endif %}</a>
 {% if user.is_authenticated %}<form action="{% url 'logout' %}" method="post">{% csrf_token %}<button class="quiet">ログアウト</button></form>{% endif %}
 </div></header>
 {% if user.is_authenticated %}<nav aria-label="メインメニュー"><div class="bar tabs">

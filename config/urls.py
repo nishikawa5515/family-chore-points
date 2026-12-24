@@ -1,7 +1,7 @@
 from django.contrib.auth.views import LogoutView
 from django.urls import path
 
-from chores import accounts, family, mfa, views
+from chores import accounts, family, mfa, passkeys, views
 from chores.models import Report
 
 urlpatterns = [
@@ -16,6 +16,7 @@ urlpatterns = [
     path("join/confirm/<str:token>/", accounts.confirm_email, name="confirm_email"),
     path("join/<str:token>/", accounts.join, name="join"),
     path("login/second-factor/", mfa.second_factor, name="second_factor"),
+    path("account/security/passkey/", passkeys.register, name="register_passkey"),
     path("account/security/", mfa.security, name="security"),
     path("logout/", LogoutView.as_view(), name="logout"),
     path("", views.home, name="home"),

@@ -142,3 +142,18 @@ class WebRoleTests(TestCase):
         code = re.search(r"\b[0-9]{6}\b", mail.outbox[-1].body)[0]
         self.assertRedirects(self.client.post(approve_url, {"code": code}), reverse("family_modes"))
         self.assertFalse(Member.objects.get(pk=child_pk).is_active)
+
+    def test_passkey_rows_are_scoped_to_the_active_identity(self):
+        from .models import AccountAuthenticator, Passkey
+        from .passkeys import consume, new_challenge
+        bind_household("member", self.parent.pk)
+        set_local("chores.actor", self.parent.pk)
+        device = AccountAuthenticator.objects.create(member=self.parent)
+        Passkey.objects.create(device=device, credential_id="test-credential", public_key=b"test",
+                               sign_count=0, user_handle=uuid4())
+        token = new_challenge(device)
+        set_local("chores.actor", self.child.pk)
+        self.assertFalse(Passkey.objects.exists())
+        self.assertFalse(consume(device, token))
+        set_local("chores.actor", self.parent.pk)
+        self.assertTrue(consume(device, token))

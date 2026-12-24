@@ -18,3 +18,5 @@ GRANT SELECT, INSERT, DELETE, UPDATE (verification_sent_at, nonce, code_digest, 
 GRANT EXECUTE ON FUNCTION public.start_signup_household(uuid), public.eligible_invited_parent(text,bigint),
     public.child_modes_for_actor(), public.may_link_invite(bigint,text,bigint), public.child_departure(bigint,boolean) TO :"web_role";
 GRANT SELECT, INSERT, UPDATE (digest, sent_at, failures, blocked_until) ON chores_mailchallenge TO :"web_role";
+GRANT SELECT, INSERT, UPDATE (sign_count) ON chores_passkey TO :"web_role";
+GRANT SELECT, INSERT, DELETE ON chores_passkeychallenge TO :"web_role";

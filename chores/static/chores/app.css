@@ -90,3 +90,8 @@ button, .button, .outline { min-height: 48px; }
 
 .fields fieldset { border: 0; padding: 0; margin: 1rem 0; }
 .tabs { overflow-x: auto; }
+
+.login-options { display: grid; gap: .65rem; }
+.recovery { margin: 1.2rem 0; }
+.recovery summary { cursor: pointer; }
+.auth-status dd { margin: 0; font-weight: 650; }

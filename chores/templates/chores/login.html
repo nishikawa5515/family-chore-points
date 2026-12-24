@@ -1,3 +1,9 @@
 {% extends 'chores/base.html' %}{% block title %}ログイン{% endblock %}
-{% block content %}<section class="panel login"><h1>ログイン</h1><p class="intro">初回はメールでコードを受け取ってください。</p>
-<form method="post" class="fields">{% csrf_token %}{{ form.as_p }}<input type="hidden" name="next" value="{{ next }}"><button>次へ</button></form><p><a href="{% url 'signup' %}">新しい家庭の親として登録</a></p></section>{% endblock %}
+{% block content %}<section class="panel login"><h1>ログイン</h1>
+<form method="post" class="fields">{% csrf_token %}{{ form.non_field_errors }}{{ form.method.errors }}
+<p>{{ form.username.label_tag }}{{ form.username }}{{ form.username.errors }}</p>
+<p>{{ form.remember }}{{ form.remember.label_tag }}</p><input type="hidden" name="next" value="{{ next }}">
+<div class="login-options"><button name="method" value="passkey">パスキーでログイン</button>
+<button class="outline" name="method" value="app">認証アプリのコードでログイン</button></div>
+<details class="recovery"><summary>初回・どちらも使えない場合</summary><p>登録したメールアドレスで確認コードを受け取れます。</p><button class="quiet" name="method" value="email">メールでコードを受け取る</button></details>
+</form><p><a href="{% url 'signup' %}">新しい家庭の親として登録</a></p></section>{% endblock %}
