@@ -110,5 +110,5 @@ def join(request, token):
             messages.success(request, "登録しました。メールアドレスとパスワードでログインしてください。")
             return redirect("login")
     response = render(request, "chores/join.html", {"form": form, "invite": invite})
-    response["Referrer-Policy"] = "no-referrer"
+    response["Referrer-Policy"] = "same-origin"
     return response
