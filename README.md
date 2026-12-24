@@ -60,3 +60,9 @@ set +a
 ```
 
 開発環境のテストは `DJANGO_DEV=1 .venv/bin/python manage.py test` で実行します。行ロックを含む全テストには、検証用PostgreSQLを使い、PGDATABASE、PGUSER、PGHOSTなどを設定してください。テスト用DBを作成できるユーザーが必要です。
+
+## メールアドレスでの登録
+
+最初の親用の登録リンクは、サーバーで `python manage.py invite_parent 親のメールアドレス` を実行し、表示されたパスを本番のHTTPSドメインに続けて開きます。親はホームの「子どもを招待」から各自のアドレスに招待リンクを発行できます。表示名とパスワードを設定すると、そのアドレスでログインできます。招待リンクは1回限り、有効期間は3日です。
+
+招待リンクは親が直接本人に渡せます。SMTPからも送りたい場合は、運用環境で SMTP_HOST、SMTP_PORT、SMTP_FROM、必要に応じて SMTP_USER・SMTP_PASSWORD と SMTP_STARTTLS=1 または SMTP_SSL=1 を設定してください。

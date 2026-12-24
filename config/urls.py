@@ -1,11 +1,13 @@
 from django.contrib.auth.views import LoginView, LogoutView
 from django.urls import path
 
-from chores import views
+from chores import accounts, views
 from chores.models import Report
 
 urlpatterns = [
-    path("login/", LoginView.as_view(template_name="chores/login.html"), name="login"),
+    path("login/", LoginView.as_view(authentication_form=accounts.FamilyLoginForm, template_name="chores/login.html"), name="login"),
+    path("family/invite/", accounts.invite_child, name="invite_child"),
+    path("join/<str:token>/", accounts.join, name="join"),
     path("logout/", LogoutView.as_view(), name="logout"),
     path("", views.home, name="home"),
     path("history/", views.history, name="history"),

@@ -20,4 +20,4 @@
 {% endif %}
 {% if children %}<h2>{% if user.is_parent %}子ども別のポイント{% else %}きょうだいの今期のポイント{% endif %}</h2><div class="list">{% for child,total in children %}<div class="row"><h3>{{ child }}</h3><b>{{ total }} pt</b></div>
 {% empty %}<p class="empty">子どものアカウントがまだありません。</p>{% endfor %}</div>
-{% endif %}{% if not user.is_parent %}<script defer src="{% static 'chores/availability.js' %}"></script>{% endif %}{% endblock %}
+{% endif %}{% if user.is_parent %}<p class="actions"><a href="{% url 'invite_child' %}">子どもを招待</a></p>{% endif %}{% if not user.is_parent %}<script defer src="{% static 'chores/availability.js' %}"></script>{% endif %}{% endblock %}

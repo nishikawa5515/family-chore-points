@@ -1,0 +1,2 @@
+{% extends 'chores/base.html' %}{% block title %}家族アカウントの登録{% endblock %}
+{% block content %}<section class="panel"><h1>アカウントを登録</h1><p>{{ invite.email }}</p><form method="post" class="fields">{% csrf_token %}{{ form.as_p }}<button>登録する</button></form></section>{% endblock %}

@@ -60,3 +60,13 @@ CSRF_COOKIE_SECURE = not DEBUG
 if not DEBUG:
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
     SECURE_SSL_REDIRECT = True
+
+INVITE_EMAIL_ENABLED = bool(os.environ.get("SMTP_HOST"))
+EMAIL_HOST = os.environ.get("SMTP_HOST", "localhost")
+EMAIL_PORT = int(os.environ.get("SMTP_PORT", "25"))
+EMAIL_HOST_USER = os.environ.get("SMTP_USER", "")
+EMAIL_HOST_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
+EMAIL_USE_TLS = os.environ.get("SMTP_STARTTLS") == "1"
+EMAIL_USE_SSL = os.environ.get("SMTP_SSL") == "1"
+DEFAULT_FROM_EMAIL = os.environ.get("SMTP_FROM", "webmaster@localhost")
+EMAIL_TIMEOUT = 10

@@ -74,3 +74,10 @@ class Settlement(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["child", "month"], name="unique_child_month")]
+
+
+class Invitation(models.Model):
+    email = models.EmailField(unique=True)
+    role = models.CharField(max_length=6, choices=Member.Role)
+    nonce = models.UUIDField(unique=True)
+    issued_at = models.DateTimeField()
