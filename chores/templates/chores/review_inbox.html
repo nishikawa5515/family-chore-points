@@ -1,4 +1,4 @@
-{% extends 'chores/base.html' %}{% block title %}テスト受信箱{% endblock %}
-{% block content %}<h1>テスト受信箱</h1><p class="intro">このMacで生成したテストメールを表示します。</p>
+{% extends 'chores/base.html' %}{% block title %}テストで送ったメール{% endblock %}
+{% block content %}<h1>テストで送ったメール</h1><p class="intro">招待・本人確認のメールをこの画面で確認できます。リンクを開くと、テスト用の登録を続けられます。</p>
 <div class="list">{% for letter in letters %}<article class="row"><div><p class="sub">{{ letter.to|join:", " }}</p><h3>{{ letter.subject }}</h3><p>{{ letter.body|urlize|linebreaksbr }}</p></div></article>
 {% empty %}<p class="empty">家族を招待すると、ここに確認メールが届きます。</p>{% endfor %}</div>{% endblock %}

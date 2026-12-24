@@ -31,6 +31,19 @@ class FamilyWorkflowTests(TestCase):
         ]
         cls.task = Chore.objects.create(name="花に水をやる", points=20)
 
+    def test_environment_label_on_login_and_family_screens(self):
+        for is_test, label in [(True, "テスト"), (False, "本番")]:
+            with self.subTest(label=label), self.settings(IS_TEST_ENVIRONMENT=is_test):
+                self.client.logout()
+                pages = [self.client.get(reverse("login"))]
+                for member in [self.parent, self.children[0]]:
+                    self.client.force_login(member)
+                    pages.append(self.client.get(reverse("home")))
+                for page in pages:
+                    self.assertContains(page, f'<span class="environment-label">{label}</span>', count=1)
+                    self.assertContains(page, f"<title>【{label}】")
+                    self.assertEqual(b"environment-header test-environment" in page.content, is_test)
+
     def report(self, child, submission=None):
         self.client.force_login(child)
         return self.client.post(reverse("report", args=[self.task.pk]), {

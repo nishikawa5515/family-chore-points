@@ -6,6 +6,7 @@ from django.core.exceptions import ImproperlyConfigured
 BASE_DIR = Path(__file__).resolve().parent.parent
 # Local HTTP development is opt-in. Production must supply its own secret and DB.
 DEBUG = os.environ.get("DJANGO_DEV") == "1"
+IS_TEST_ENVIRONMENT = DEBUG
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY") or ("local-development-only" if DEBUG else "")
 if not SECRET_KEY:
     raise ImproperlyConfigured("Set DJANGO_SECRET_KEY or use DJANGO_DEV=1 locally.")
@@ -27,7 +28,7 @@ TEMPLATES = [{
     "APP_DIRS": True,
     "OPTIONS": {"context_processors": [
         "django.template.context_processors.request", "django.contrib.auth.context_processors.auth",
-        "django.contrib.messages.context_processors.messages",
+        "django.contrib.messages.context_processors.messages", "chores.context_processors.environment",
     ]},
 }]
 if DEBUG and not os.environ.get("PGDATABASE"):

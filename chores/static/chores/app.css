@@ -7,6 +7,11 @@ header, nav { background: #fffef9; }
 .bar { display: flex; align-items: center; justify-content: space-between; min-height: 66px; gap: .5rem; }
 .brand { display: inline-flex; align-items: center; gap: .7rem; color: var(--ink); font-size: 1.23rem; font-weight: 800; text-decoration: none; letter-spacing: .04em; }
 .brand img { border-radius: 10px; }
+.environment-header { --label-bg: #e1ede4; --label-ink: #244c33; }
+.test-environment { --label-bg: #ffe3a1; --label-ink: #563700; background: #fff6db; }
+.environment-label { background: var(--label-bg); color: var(--label-ink); border-radius: 4px; padding: .15em .5em; font-size: .76rem; font-weight: 750; letter-spacing: normal; white-space: nowrap; }
+.environment-header .bar { flex-wrap: wrap; }
+@media (max-width: 360px) { .brand { gap: .35rem; } .quiet { padding-inline: .4rem; } }
 nav { border-bottom: 1px solid var(--line); }
 .tabs { min-height: 46px; justify-content: flex-start; gap: clamp(.8rem, 4vw, 2rem); }
 .tabs a { padding: .75rem 0 .6rem; border-bottom: 3px solid transparent; font-size: .9rem; color: var(--muted); font-weight: 650; text-decoration: none; }
