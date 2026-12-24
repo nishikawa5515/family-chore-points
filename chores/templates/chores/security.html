@@ -10,7 +10,7 @@
 {% if email_pending %}<form method="post" class="fields">{% csrf_token %}{{ email_form.as_p }}<button name="action" value="email_confirm">コードを確認</button></form>{% endif %}
 {% endif %}</section>
 <section class="method"><div class="method-heading"><h2>パスキー認証</h2><span class="method-state{% if has_passkey %} registered{% endif %}">{% if has_passkey %}登録済み{% else %}未登録{% endif %}</span></div>
-{% if not has_passkey %}<form id="passkey-form" data-operation="create" action="{% url 'register_passkey' %}" method="post">{% csrf_token %}<input type="hidden" name="credential"><button type="button" id="start-passkey" aria-label="パスキー認証を登録">登録</button></form>
+{% if not has_passkey %}<form id="passkey-form" data-operation="create" action="{% url 'register_passkey' %}" method="post">{% csrf_token %}<input type="hidden" name="credential"><button type="button" id="start-passkey" disabled aria-label="パスキー認証を登録">登録</button></form>
 <p id="passkey-status" role="status"></p><noscript><p>登録にはJavaScriptが必要です。</p></noscript>{% endif %}</section>
 <section class="method"><div class="method-heading"><h2>認証アプリ認証</h2><span class="method-state{% if device.secret %} registered{% endif %}">{% if device.secret %}登録済み{% else %}未登録{% endif %}</span></div>
 {% if secret %}<p>認証アプリでQRコードを読み取ってください。</p><div class="setup-qr">{{ qr }}</div>

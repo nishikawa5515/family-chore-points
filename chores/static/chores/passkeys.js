@@ -15,6 +15,7 @@
     const binary = Array.from(new Uint8Array(buffer), byte => String.fromCharCode(byte)).join("");
     return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   }
+  button.disabled = false;
   button.addEventListener("click", async () => {
     button.disabled = true;
     status.textContent = "";
