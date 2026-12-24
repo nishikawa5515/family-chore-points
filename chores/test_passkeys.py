@@ -82,7 +82,7 @@ class PasskeyTests(TestCase):
     def test_release_label_switch_keeps_test_label(self):
         with override_settings(IS_TEST_ENVIRONMENT=False):
             page = self.client.get(reverse("login"))
-            self.assertNotContains(page, "【本番】")
+            self.assertNotContains(page, "【ベータ版】")
             self.assertNotContains(page, 'class="environment-label"')
         with override_settings(IS_TEST_ENVIRONMENT=True):
             self.assertContains(self.client.get(reverse("login")), "【テスト】")

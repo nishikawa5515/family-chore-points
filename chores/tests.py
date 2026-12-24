@@ -33,7 +33,7 @@ class FamilyWorkflowTests(TestCase):
         cls.task = Chore.objects.create(household=cls.household, name="花に水をやる", points=20)
 
     def test_environment_label_on_login_and_family_screens(self):
-        for is_test, label in [(True, "テスト"), (False, "本番")]:
+        for is_test, label in [(True, "テスト"), (False, "ベータ版")]:
             with self.subTest(label=label), self.settings(IS_TEST_ENVIRONMENT=is_test):
                 self.client.logout()
                 pages = [self.client.get(reverse("login"))]
