@@ -1,0 +1,21 @@
+{% load static %}
+<div class="method-list">
+<section class="method"><div class="method-heading"><h3>メール認証</h3><span class="method-state{% if email_registered %} registered{% endif %}">{% if email_registered %}登録済み{% else %}未登録{% endif %}</span>
+
+{% if can_register and not email_registered %}
+<form method="post">{% csrf_token %}<button name="action" value="email_start" aria-label="{% if email_pending %}メール認証のコードを再送{% else %}メール認証を登録{% endif %}">{% if email_pending %}コードを再送{% else %}登録する{% endif %}</button></form>
+{% endif %}</div>
+{% if can_register and email_pending %}<form method="post" class="fields">{% csrf_token %}{{ email_form.as_p }}<button name="action" value="email_confirm">コードを確認</button></form>{% endif %}</section>
+<section class="method"><div class="method-heading"><h3>パスキー認証</h3><span class="method-state{% if has_passkey %} registered{% endif %}">{% if has_passkey %}登録済み{% else %}未登録{% endif %}</span>
+{% if can_register and not has_passkey %}<form id="passkey-form" data-operation="create" action="{% url 'register_passkey' %}" method="post">{% csrf_token %}{% if on_account %}<input type="hidden" name="from" value="account">{% endif %}<input type="hidden" name="credential"><button type="button" id="start-passkey" disabled aria-label="パスキー認証を登録">登録する</button></form>
+{% endif %}</div>
+{% if can_register and not has_passkey %}<p id="passkey-status" role="status"></p><noscript><p>登録にはJavaScriptが必要です。</p></noscript>{% endif %}</section>
+<section class="method"><div class="method-heading"><h3>認証アプリ認証</h3><span class="method-state{% if device.secret or has_app %} registered{% endif %}">{% if device.secret or has_app %}登録済み{% else %}未登録{% endif %}</span>
+{% if can_register and not device.secret and not secret %}<form method="post">{% csrf_token %}<button name="action" value="setup" aria-label="認証アプリ認証を登録">登録する</button></form>{% endif %}</div>
+{% if secret %}<p>認証アプリでQRコードを読み取ってください。</p><div class="setup-qr">{{ qr }}</div>
+<details><summary>このスマホで手入力する</summary><code class="setup-key">{{ secret }}</code></details>
+<form method="post" class="fields">{% csrf_token %}{{ form.as_p }}<p><label><input type="checkbox" name="both"> 二段階認証を有効にする</label></p><button>コードを確認して登録</button></form>
+{% endif %}
+</section></div>
+{% if device.secret %}<form method="post" class="fields">{% csrf_token %}<p><label><input type="checkbox" name="both" {% if device.require_both %}checked{% endif %}> 二段階認証を有効にする</label></p><p class="method-note">アプリのコードに加え、パスキーまたは予備のメールで確認します。</p><button class="outline" name="action" value="policy">設定を保存</button></form>{% endif %}
+{% if can_register and not has_passkey %}<script src="{% static 'chores/passkeys.js' %}" defer></script>{% endif %}

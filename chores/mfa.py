@@ -225,6 +225,10 @@ class AccountSecurityMiddleware:
 @require_http_methods(["GET", "POST"])
 @transaction.atomic
 def security(request):
+    return security_controls(request)
+
+
+def security_controls(request, account_context=None):
     # Configuring the authenticating account is allowed only in its own primary mode.
     account = request.account
     if request.user.pk != account.pk:
@@ -232,6 +236,7 @@ def security(request):
     account_page = reverse("family_modes")
     if request.method == "GET" and request.GET.get("from") == "account":
         request.session.pop("security_next", None)
+    destination_page = "family_modes" if account_context is not None else "security"
     action = request.POST.get("action")
     key = "authenticator_setup"
     email_key = "email_setup"
@@ -246,7 +251,7 @@ def security(request):
         request.session.pop(key, None)
         request.session.pop(email_key, None)
     if request.method == "POST" and not recent:
-        return redirect(reverse("login") + "?next=" + reverse("security"))
+        return redirect(reverse("login") + "?next=" + reverse(destination_page))
     email_registered = bool(account.email and not account.needs_email_check)
     email_form = CodeForm(request.POST if action == "email_confirm" else None)
     if action == "email_start" and not email_registered:
@@ -262,7 +267,7 @@ def security(request):
             account.save(update_fields=["verified_email"])
             request.session.pop(email_key, None)
             messages.success(request, "メール認証を登録しました。")
-            return redirect("security")
+            return redirect(destination_page)
         email_form.add_error("code", "コードまたは有効期限を確認してください。")
     form = CodeForm(request.POST if "code" in request.POST and not action else None)
     if request.method == "POST" and (action in ("setup", "policy") or form.is_bound):
@@ -293,9 +298,12 @@ def security(request):
                 request.session["login_proofs"] = sorted(set(request.session.get("login_proofs", [])) | {"app"})
                 request.session.pop(key, None)
                 messages.success(request, "認証アプリを登録しました。")
-                return redirect("security")
+                return redirect(destination_page)
             form.add_error("code", "コードを確認してください。")
         issuer = "お手伝い通帳 テスト" if settings.IS_TEST_ENVIRONMENT else "お手伝い通帳"
         uri = pyotp.TOTP(secret).provisioning_uri(account.email, issuer_name=issuer)
         context.update(secret=secret, qr=mark_safe(segno.make_qr(uri).svg_inline(scale=3)))
+    context["can_register"] = True
+    if account_context is not None:
+        return render(request, "chores/family_modes.html", {**account_context, **context, "on_account": True})
     return render(request, "chores/security.html", context)

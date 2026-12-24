@@ -78,8 +78,9 @@ def check_assertion(request, device, token):
 def register(request):
     if request.user.pk != request.account.pk:
         raise PermissionDenied
+    destination_page = "family_modes" if request.POST.get("from") == "account" else "security"
     if request.session.get("recent_login", 0) <= timezone.now().timestamp():
-        return redirect(reverse("login") + "?next=" + reverse("security"))
+        return redirect(reverse("login") + "?next=" + reverse(destination_page))
     device = AccountAuthenticator.objects.select_for_update().get(member=request.account)
     previous = request.session.pop("passkey_registration", None)
     if "credential" in request.POST:
@@ -97,9 +98,9 @@ def register(request):
                 pass
             else:
                 messages.success(request, "パスキーを登録しました。")
-                return redirect("security")
+                return redirect(destination_page)
         messages.error(request, "登録を完了できませんでした。もう一度お試しください。")
-        return redirect("security")
+        return redirect(destination_page)
     keys = list(device.passkeys.all())
     token = new_challenge(device)
     handle = keys[0].user_handle if keys else uuid4()
