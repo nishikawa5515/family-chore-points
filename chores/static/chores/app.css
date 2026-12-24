@@ -91,9 +91,12 @@ button, .button, .outline { min-height: 48px; }
 .fields fieldset { border: 0; padding: 0; margin: 1rem 0; }
 .tabs { overflow-x: auto; }
 
-.login-options { display: grid; gap: .65rem; }
-.recovery { margin: 1.2rem 0; }
-.recovery summary { cursor: pointer; }
+.login-methods legend { font-weight: 650; }
+.fields .method-group { margin: .85rem 0 .35rem; color: var(--muted); font-size: .9rem; }
+.fields .login-method { display: flex; align-items: center; gap: .65rem; min-height: 48px; margin-bottom: .4rem; padding: .6rem .8rem; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.login-method:has(:checked) { background: #e6efe7; border-color: var(--green); }
+.login-method input { accent-color: var(--green); }
+.login-next { width: 100%; }
 .auth-status dd { margin: 0; font-weight: 650; }
 
 .settings-back { margin: -.4rem 0 .5rem -.65rem; }

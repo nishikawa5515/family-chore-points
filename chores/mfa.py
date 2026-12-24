@@ -35,8 +35,10 @@ class MailboxBackend(BaseBackend):
 
 class LoginForm(forms.Form):
     username = forms.EmailField(label="メールアドレス", max_length=254,
-                                widget=forms.EmailInput(attrs={"autocomplete": "username", "autofocus": True}))
-    method = forms.ChoiceField(choices=[("passkey", "パスキー"), ("app", "認証アプリ"), ("email", "予備のメール")])
+                                widget=forms.EmailInput(attrs={"autocomplete": "username"}))
+    method = forms.ChoiceField(label="ログイン方法", widget=forms.RadioSelect, choices=[
+        ("email", "メールでコードを受け取る"), ("passkey", "パスキーでログイン"), ("app", "認証アプリのコードでログイン"),
+    ])
     remember = forms.BooleanField(label="この端末でログインを記憶する（30日間）", required=False)
 
 
@@ -53,8 +55,16 @@ def now_plus(minutes):
 @require_http_methods(["GET", "POST"])
 @transaction.atomic
 def start_login(request):
-    form = LoginForm(request.POST if request.method == "POST" else None)
-    destination = request.POST.get("next") or request.GET.get("next") or reverse("home")
+    previous = request.session.get("login_check", {})
+    if previous.get("until", 0) <= timezone.now().timestamp():
+        previous = {}
+    draft = previous or request.session.get("first_login", {})
+    initial = {}
+    if draft.get("until", 0) > timezone.now().timestamp():
+        initial = {"username": draft["email"], "remember": draft.get("remember", False),
+                   "method": draft.get("method")}
+    form = LoginForm(request.POST if request.method == "POST" else None, initial=initial)
+    destination = request.POST.get("next") or request.GET.get("next") or previous.get("next") or reverse("home")
     if not url_has_allowed_host_and_scheme(destination, {request.get_host()}, require_https=request.is_secure()):
         destination = reverse("home")
     if request.method == "POST" and form.is_valid():
@@ -62,7 +72,6 @@ def start_login(request):
         bind_household("email", email)
         member = Member.objects.filter(email__iexact=email, login_owner__isnull=True, is_active=True).first()
         method = form.cleaned_data["method"]
-        previous = request.session.get("login_check", {})
         request.session.flush()
         pending = {"email": email, "method": method, "remember": form.cleaned_data["remember"], "next": destination,
                    "until": now_plus(10), "id": None, "proofs": []}
@@ -70,12 +79,11 @@ def start_login(request):
             set_local("chores.actor", member.pk)
             device, _ = AccountAuthenticator.objects.get_or_create(member=member)
             pending.update(id=member.pk, version=str(device.version))
+            if (previous.get("id") == member.pk and previous.get("email") == email
+                    and previous.get("version") == str(device.version)):
+                pending["nonce"] = previous.get("nonce")
             if method == "email":
-                nonce = send_challenge(member, "login")
-                if (not nonce and previous.get("id") == member.pk and previous.get("email") == email
-                        and previous.get("version") == str(device.version)):
-                    nonce = previous.get("nonce")
-                pending["nonce"] = nonce
+                pending["nonce"] = send_challenge(member, "login") or pending.get("nonce")
         if method == "passkey":
             pending["challenge"] = passkeys.new_challenge(device if member else None)
         request.session["login_check"] = pending

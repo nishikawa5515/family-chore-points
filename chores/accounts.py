@@ -243,7 +243,10 @@ def confirm_email(request, token):
             member.set_unusable_password()
             member.save()
             target.delete()
-            messages.success(request, "メールアドレスを確認して登録しました。ログインしてください。")
+            request.session.pop("login_check", None)
+            request.session["first_login"] = {"email": member.email, "method": "email",
+                                              "until": (timezone.now() + timedelta(minutes=10)).timestamp()}
+            messages.success(request, "登録しました。「次へ」を押して、メールでログインコードを受け取ってください。")
             return redirect("login")
         return render(request, "chores/join.html", {"form": form, "member": member})
 

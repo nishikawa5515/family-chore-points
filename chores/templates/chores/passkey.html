@@ -1,9 +1,9 @@
 {% extends 'chores/base.html' %}{% load static %}{% block title %}パスキー{% endblock %}
-{% block content %}<section class="panel">{% if registering %}<a class="button quiet settings-back" href="{% url 'security' %}">← 戻る</a>{% endif %}<h1>{% if registering %}パスキーを登録{% else %}パスキーでログイン{% endif %}</h1>
+{% block content %}<section class="panel">{% if registering %}<a class="button quiet settings-back" href="{% url 'security' %}">← 戻る</a>{% else %}<a class="button quiet settings-back" href="{% url 'login' %}">← ログイン方法を選び直す</a>{% endif %}<h1>{% if registering %}パスキーを登録{% else %}パスキーでログイン{% endif %}</h1>
 <p>スマホやパソコンの画面に従い、顔認証・指紋・端末のロック解除などで本人確認してください。</p>
 <form method="post" id="passkey-form" data-operation="{% if registering %}create{% else %}get{% endif %}">{% csrf_token %}<input type="hidden" name="credential">
 <button type="button" id="start-passkey" disabled>{% if registering %}端末にパスキーを登録{% else %}端末で本人確認{% endif %}</button></form>
 <p id="passkey-status" role="status"></p><noscript><p>パスキーを利用するにはJavaScriptを有効にしてください。</p></noscript>
 {% if allow_fallback %}<form method="post">{% csrf_token %}<button name="fallback" value="1" class="quiet">パスキーが使えないのでメールで確認</button></form>{% endif %}
-<p>{% if registering %}<a href="{% url 'security' %}">ログイン方法の設定に戻る</a>{% else %}<a href="{% url 'login' %}">ログイン方法を選び直す</a>{% endif %}</p></section>
+</section>
 {{ options|json_script:"passkey-options" }}<script src="{% static 'chores/passkeys.js' %}" defer></script>{% endblock %}

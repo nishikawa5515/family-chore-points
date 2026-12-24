@@ -37,6 +37,9 @@ class RegistrationTests(TestCase):
         self.assertEqual(self.client.get(confirm).status_code, 200)
         self.assertFalse(Member.objects.exists())
         self.assertRedirects(self.client.post(confirm, self.data), reverse("login"))
+        first_form = self.client.get(reverse("login")).context["form"]
+        self.assertEqual(first_form["username"].value(), "parent@example.org")
+        self.assertEqual(first_form["method"].value(), "email")
         self.assertEqual(self.client.get(confirm).status_code, 404)
         self.assertEqual(self.client.get(parent_url).status_code, 404)
         email_login(self, Member.objects.get(email="parent@example.org"))
