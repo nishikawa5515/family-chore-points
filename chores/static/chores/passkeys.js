@@ -2,6 +2,7 @@
   const form = document.getElementById("passkey-form");
   const button = document.getElementById("start-passkey");
   const status = document.getElementById("passkey-status");
+  if (!form) return;
   if (!window.PublicKeyCredential || !navigator.credentials) {
     button.disabled = true;
     status.textContent = "このブラウザーではパスキーを利用できません。";
@@ -18,7 +19,23 @@
     button.disabled = true;
     status.textContent = "";
     try {
-      const options = JSON.parse(document.getElementById("passkey-options").textContent);
+      const embedded = document.getElementById("passkey-options");
+      let options;
+      if (embedded) {
+        options = JSON.parse(embedded.textContent);
+      } else {
+        const body = new FormData(form);
+        body.delete("credential");
+        const result = await fetch(form.action, {
+          method: "POST", body, headers: {Accept: "application/json"}, mode: "same-origin"
+        });
+        if (result.redirected) {
+          window.location.assign(result.url);
+          return;
+        }
+        if (!result.ok) throw new Error("registration options unavailable");
+        options = await result.json();
+      }
       options.challenge = bytes(options.challenge);
       if (options.user) options.user.id = bytes(options.user.id);
       for (const descriptor of options.excludeCredentials || []) descriptor.id = bytes(descriptor.id);

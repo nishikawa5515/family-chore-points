@@ -8,6 +8,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError, transaction
+from django.http import JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -96,7 +97,7 @@ def register(request):
                 pass
             else:
                 messages.success(request, "パスキーを登録しました。")
-                return redirect("family_modes")
+                return redirect("security")
         messages.error(request, "登録を完了できませんでした。もう一度お試しください。")
         return redirect("security")
     keys = list(device.passkeys.all())
@@ -111,4 +112,7 @@ def register(request):
         exclude_credentials=[PublicKeyCredentialDescriptor(id=base64url_to_bytes(key.pk)) for key in keys],
     )
     request.session["passkey_registration"] = {"token": token, "handle": str(handle), "version": str(device.version)}
-    return render(request, "chores/passkey.html", {"registering": True, "options": json.loads(options_to_json(options))})
+    options_data = json.loads(options_to_json(options))
+    if request.headers.get("Accept") == "application/json":
+        return JsonResponse(options_data)
+    return render(request, "chores/passkey.html", {"registering": True, "options": options_data})

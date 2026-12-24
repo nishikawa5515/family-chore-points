@@ -221,18 +221,43 @@ def security(request):
     account = request.account
     if request.user.pk != account.pk:
         raise PermissionDenied
-    device = AccountAuthenticator.objects.select_for_update().get(member=account)
-    key = "authenticator_setup"
-    if request.session.get("recent_login", 0) < timezone.now().timestamp():
-        request.session.pop(key, None)
-    form = CodeForm(request.POST if "code" in request.POST else None)
+    account_page = reverse("family_modes")
+    if request.method == "GET" and request.GET.get("from") == "account":
+        request.session.pop("security_next", None)
     action = request.POST.get("action")
+    key = "authenticator_setup"
+    email_key = "email_setup"
     if action == "later":
+        for item in (key, email_key, "passkey_registration"):
+            request.session.pop(item, None)
+        destination = request.session.pop("security_next", account_page)
+        return redirect(account_page if destination == reverse("security") else destination)
+    device = AccountAuthenticator.objects.select_for_update().get(member=account)
+    recent = request.session.get("recent_login", 0) > timezone.now().timestamp()
+    if not recent:
         request.session.pop(key, None)
-        return redirect(request.session.pop("security_next", reverse("home")))
+        request.session.pop(email_key, None)
+    if request.method == "POST" and not recent:
+        return redirect(reverse("login") + "?next=" + reverse("security"))
+    email_registered = bool(account.email and not account.needs_email_check)
+    email_form = CodeForm(request.POST if action == "email_confirm" else None)
+    if action == "email_start" and not email_registered:
+        nonce = send_challenge(account, "email_registration")
+        if nonce:
+            request.session[email_key] = nonce
+            messages.success(request, "登録したアドレスに確認コードを送りました。")
+        else:
+            messages.error(request, "コードを送信できませんでした。1分以上待ってから再度お試しください。")
+    if not email_registered and email_form.is_valid():
+        if verify_challenge(account, "email_registration", request.session.get(email_key), email_form.cleaned_data["code"]):
+            account.verified_email = account.email.lower()
+            account.save(update_fields=["verified_email"])
+            request.session.pop(email_key, None)
+            messages.success(request, "メール認証を登録しました。")
+            return redirect("security")
+        email_form.add_error("code", "コードまたは有効期限を確認してください。")
+    form = CodeForm(request.POST if "code" in request.POST and not action else None)
     if request.method == "POST" and (action in ("setup", "policy") or form.is_bound):
-        if request.session.get("recent_login", 0) < timezone.now().timestamp():
-            return redirect(reverse("login") + "?next=" + reverse("security"))
         if action == "setup" and not device.secret:
             request.session[key] = Fernet(settings.MFA_ENCRYPTION_KEY).encrypt(pyotp.random_base32().encode()).decode()
         elif action == "policy" and device.secret:
@@ -245,7 +270,8 @@ def security(request):
             logout(request)
             messages.info(request, "設定を保存しました。選んだ方法でログインしてください。")
             return redirect("login")
-    context = {"device": device, "form": form}
+    context = {"device": device, "form": form, "email_registered": email_registered, "email_form": email_form,
+               "email_pending": bool(request.session.get(email_key)), "has_passkey": device.passkeys.exists()}
     if not device.secret and request.session.get(key):
         encrypted = request.session[key].encode()
         secret = Fernet(settings.MFA_ENCRYPTION_KEY).decrypt(encrypted).decode()
@@ -259,7 +285,7 @@ def security(request):
                 request.session["login_proofs"] = sorted(set(request.session.get("login_proofs", [])) | {"app"})
                 request.session.pop(key, None)
                 messages.success(request, "認証アプリを登録しました。")
-                return redirect(request.session.pop("security_next", reverse("home")))
+                return redirect("security")
             form.add_error("code", "コードを確認してください。")
         issuer = "お手伝い通帳 テスト" if settings.IS_TEST_ENVIRONMENT else "お手伝い通帳"
         uri = pyotp.TOTP(secret).provisioning_uri(account.email, issuer_name=issuer)

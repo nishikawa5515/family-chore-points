@@ -95,3 +95,15 @@ button, .button, .outline { min-height: 48px; }
 .recovery { margin: 1.2rem 0; }
 .recovery summary { cursor: pointer; }
 .auth-status dd { margin: 0; font-weight: 650; }
+
+.settings-back { margin: -.4rem 0 .5rem -.65rem; }
+.settings-back button { font-size: 1rem; gap: .4rem; }
+.method-list { border-top: 1px solid var(--line); }
+.method { padding: 1rem 0; border-bottom: 1px solid var(--line); }
+.method-heading { display: flex; align-items: center; justify-content: space-between; gap: .6rem; }
+.method-heading h2 { margin: 0; font-size: 1.12rem; }
+.method-state { flex-shrink: 0; border-radius: 5px; padding: .2rem .55rem; background: #efeee9; color: #514e45; font-size: .84rem; font-weight: 650; }
+.method-state.registered { color: #264e36; background: #e4eee4; }
+.method form, .method-note { margin-top: .65rem; }
+.method-note { color: var(--muted); overflow-wrap: anywhere; }
+#passkey-status:empty { display: none; }

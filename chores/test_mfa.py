@@ -35,7 +35,7 @@ def enroll_and_login(case, member):
     now = timezone.now()
     with patch.object(timezone, "now", return_value=now):
         code = pyotp.TOTP(secret).at(now)
-        case.assertRedirects(case.client.post(reverse("security"), {"code": code}), reverse("home"))
+        case.assertRedirects(case.client.post(reverse("security"), {"code": code}), reverse("security"))
         case.client.post(reverse("logout"))
         case.client.post(reverse("login"), {"username": member.email, "method": "app"})
         case.assertEqual(case.client.post(reverse("second_factor"), {"code": code}).status_code, 200)
