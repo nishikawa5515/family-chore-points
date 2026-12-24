@@ -17,5 +17,5 @@
 <a href="{% url 'history' %}" {% if route == 'history' %}aria-current="page"{% endif %}>報告履歴</a>
 <a href="{% url 'settlements' %}" {% if route == 'settlements' or route == 'mark_paid' %}aria-current="page"{% endif %}>月末精算</a>
 {% endwith %}</div></nav>{% endif %}
-<main>{% for message in messages %}<p class="notice" role="status">{{ message }}</p>{% endfor %}{% block content %}{% endblock %}</main>
+<main>{% url 'review_inbox' as review_inbox %}{% if review_inbox %}<p class="notice">テスト環境 · <a href="{{ review_inbox }}">テスト受信箱</a></p>{% endif %}{% for message in messages %}<p class="notice" role="status">{{ message }}</p>{% endfor %}{% block content %}{% endblock %}</main>
 </body></html>

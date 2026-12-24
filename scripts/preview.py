@@ -1,4 +1,5 @@
 """Start a loopback-only Django review session with disposable family records."""
+import argparse
 import os
 import secrets
 import sys
@@ -38,17 +39,25 @@ def seed_family(password):
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     os.environ.update(DJANGO_SETTINGS_MODULE="config.settings", DJANGO_DEV="1")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=18743)
+    port = parser.parse_args().port
     with TemporaryDirectory(prefix="family-points-review-") as folder:
         settings.DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3",
                                          "NAME": Path(folder) / "review.sqlite3"}}
         settings.SECRET_KEY = secrets.token_urlsafe(48)
         settings.ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
         settings.STATIC_ROOT = Path(folder) / "static"
+        settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+        settings.INVITE_EMAIL_ENABLED = True
+        settings.ROOT_URLCONF = "scripts.review_urls"
+        settings.SESSION_COOKIE_NAME = f"review_session_{port}"
+        settings.CSRF_COOKIE_NAME = f"review_csrf_{port}"
         django.setup()
         call_command("migrate", verbosity=0)
         call_command("collectstatic", interactive=False, verbosity=0)
         password = secrets.token_urlsafe(9)
         payout = seed_family(password)
-        print(f"支払い画面 http://127.0.0.1:18743/settlements/{payout.pk}/paid/", flush=True)
+        print(f"支払い画面 http://127.0.0.1:{port}/settlements/{payout.pk}/paid/", flush=True)
         print(f"親 parent ／ 子ども child ／ レビュー用パスワード {password}", flush=True)
-        call_command("runserver", "127.0.0.1:18743", use_reloader=False)
+        call_command("runserver", f"127.0.0.1:{port}", use_reloader=False)
