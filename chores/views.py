@@ -9,6 +9,8 @@ from django.db.models import Sum
 from django.http import HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
+from django.views.decorators.cache import never_cache
+from django.views.decorators.vary import vary_on_headers
 from django.views.decorators.http import require_http_methods, require_POST
 
 from .models import Award, Chore, Member, Report, Settlement
@@ -32,7 +34,7 @@ def require_parent(member):
 
 
 def family_reports(member):
-    reports = Report.objects.filter(child__household_id=member.household_id).select_related("child", "award").order_by("-reported_at", "-pk")
+    reports = Report.objects.filter(child__household_id=member.household_id)
     return reports if member.is_parent else reports.filter(child=member)
 
 
@@ -48,17 +50,19 @@ def home(request):
     pending = reports.filter(award__isnull=True, ending="")
     awards = Award.objects.filter(report__child__household_id=member.household_id, month=current, report__ending="")
     balances = dict(awards.values_list("report__child_id").annotate(total=Sum("report__points")))
-    children = Member.objects.filter(household_id=member.household_id, role=Member.Role.CHILD, is_active=True).order_by("id")
+    children = Member.objects.filter(household_id=member.household_id, role=Member.Role.CHILD, is_active=True).only("first_name", "username").order_by("id")
     if not member.is_parent:
         children = children.exclude(pk=member.pk)
     context = {
         "month": current, "balance": sum(balances.values()) if member.is_parent else balances.get(member.pk, 0),
-        "pending_count": pending.count(),
         "children": [(child.label, balances.get(child.pk, 0)) for child in children],
     }
     if member.is_parent:
-        context["pending"] = page(request, pending.order_by("reported_at", "pk"))
+        queue = pending.select_related("child").only("name", "points", "reported_at", "child__first_name", "child__username")
+        context["pending"] = page(request, queue.order_by("reported_at", "pk"))
+        context["pending_count"] = context["pending"].paginator.count
     else:
+        context["pending_count"] = pending.count()
         available = report_times(member, timezone.now())
         tasks = Chore.objects.filter(household_id=member.household_id, active=True).order_by("pk")
         context["tasks"] = sorted(
@@ -72,8 +76,12 @@ HISTORY_STATES = {"approved": "承認済み", "pending": "未承認", **dict(Rep
 
 
 @login_required
+@never_cache
+@vary_on_headers("X-History-Fragment")
 def history(request):
-    reports = family_reports(request.user)
+    reports = family_reports(request.user).select_related("award")
+    if request.user.is_parent:
+        reports = reports.select_related("child").defer("child__password", "child__email", "child__verified_email")
     status = request.GET.get("status", "")
     if status in ("approved", "pending"):
         reports = reports.filter(ending="", award__isnull=status == "pending")
@@ -82,9 +90,9 @@ def history(request):
     else:
         status = ""
     oldest_first = request.GET.get("order") == "oldest"
-    if oldest_first:
-        reports = reports.order_by("reported_at", "pk")
-    return render(request, "chores/history.html", {"records": page(request, reports), "status": status,
+    reports = reports.order_by("reported_at", "pk") if oldest_first else reports.order_by("-reported_at", "-pk")
+    template = "chores/history_results.html" if request.headers.get("X-History-Fragment") == "1" else "chores/history.html"
+    return render(request, template, {"records": page(request, reports), "status": status,
                   "states": HISTORY_STATES, "oldest_first": oldest_first, "current_period": period_of(timezone.now())})
 
 

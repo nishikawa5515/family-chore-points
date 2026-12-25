@@ -12,18 +12,17 @@
     results.setAttribute("aria-busy", "true");
     status.textContent = "更新中…";
     try {
-      const response = await fetch(url, {signal: request.signal, cache: "no-store"});
+      const response = await fetch(url, {signal: request.signal, cache: "no-store", headers: {"X-History-Fragment": "1"}});
       if (!response.ok || response.redirected) throw new Error("Full navigation required");
       const page = new DOMParser().parseFromString(await response.text(), "text/html");
-      const nextForm = page.getElementById("history-filters");
       const nextResults = page.getElementById("history-results");
-      if (nextForm?.dataset.member !== form.dataset.member || !nextResults) {
+      if (nextResults?.dataset.member !== form.dataset.member) {
         throw new Error("Account or view changed");
       }
       if (request.signal.aborted) return;
       results.replaceChildren(...nextResults.childNodes);
-      form.elements.status.value = nextForm.elements.status.value;
-      form.elements.order.value = nextForm.elements.order.value;
+      form.elements.status.value = nextResults.dataset.status;
+      form.elements.order.value = nextResults.dataset.order;
       status.textContent = page.getElementById("history-status").textContent;
       results.inert = false;
       results.removeAttribute("aria-busy");
