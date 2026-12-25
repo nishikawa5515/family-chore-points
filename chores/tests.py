@@ -114,6 +114,32 @@ class FamilyWorkflowTests(TestCase):
         self.assertEqual([r.name for r in last], ["24", "25"])
         self.assertEqual(self.client.get(url).context["records"][0].name, "25")
 
+    def test_history_fragment_uses_the_same_family_scope_and_actions_as_the_full_page(self):
+        url = reverse("history")
+        child, sibling, _ = self.children
+        own_report = submit_report(child, self.task.pk, uuid4())
+        submit_report(sibling, self.task.pk, uuid4())
+        foreign_child = Member.objects.create_user("outside", household=Household.objects.create(code="outside"))
+        foreign_task = Chore.objects.create(household=foreign_child.household, name="別の家庭のお手伝い", points=1)
+        submit_report(foreign_child, foreign_task.pk, uuid4())
+        fragment_headers = {"X-History-Fragment": "1"}
+        self.assertRedirects(self.client.get(url, headers=fragment_headers), "/login/?next=/history/")
+        for actor, expected in ((child, 1), (self.parent, 2)):
+            self.client.force_login(actor)
+            response = self.client.get(url, {"status": "pending", "order": "oldest"}, headers=fragment_headers)
+            self.assertContains(response, f"報告 {expected} 件")
+            self.assertContains(response, f'data-member="{actor.pk}" data-status="pending" data-order="oldest"')
+            self.assertNotContains(response, foreign_task.name)
+            self.assertNotContains(response, "<header")
+            self.assertIn("X-History-Fragment", response.headers["Vary"])
+            self.assertIn("no-store", response.headers["Cache-Control"])
+            if actor == child:
+                self.assertContains(response, reverse("withdraw", args=[own_report.pk]))
+                self.assertContains(response, "csrfmiddlewaretoken")
+            full = self.client.get(url)
+            self.assertContains(full, "<header")
+            self.assertContains(full, f"報告 {expected} 件")
+
     def test_pending_crosses_jst_month_boundary(self):
         with patch("django.utils.timezone.now", return_value=self.march_end):
             self.report(self.children[0])
