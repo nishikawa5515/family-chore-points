@@ -1,0 +1,12 @@
+{% extends 'chores/base.html' %}{% block title %}招待の次の手順{% endblock %}
+{% block content %}<section class="panel">
+<h1>次はお子さんの端末で</h1>
+<p>親の招待操作はここまでです。入力した宛先は <strong class="method-note">{{ email }}</strong> です。</p>
+<ol>
+<li>お子さんの端末で、このアドレスの受信箱を開きます。</li>
+<li>「お手伝い通帳のメールアドレス確認」を探し、最新のメールのリンクを30分以内に開きます。</li>
+<li>表示された登録・参加の案内に従ってください。</li>
+</ol>
+<details><summary>メールが見つからないとき</summary><p>宛先のつづりと迷惑メールフォルダを確認してください。期限切れの場合は、下のリンクから招待し直せます。</p></details>
+<p class="actions"><a class="button" href="{% url 'home' %}">ホームへ</a><a href="{% url 'invite_child' %}">宛先を入力し直す</a></p>
+</section>{% endblock %}

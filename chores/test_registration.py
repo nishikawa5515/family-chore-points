@@ -57,6 +57,25 @@ class RegistrationTests(TestCase):
         email_login(self, child)
         self.assertEqual(self.client.get(reverse("invite_child")).status_code, 403)
 
+    def test_parent_receipt_does_not_reissue_or_disclose_account_status(self):
+        parent = Member.objects.create_user("parent", household=self.household, role="parent",
+                                            email="parent@example.org", verified_email="parent@example.org")
+        self.client.force_login(parent)
+        url, receipt = reverse("invite_child"), reverse("invite_next")
+        self.assertRedirects(self.client.get(receipt), url)
+        self.assertRedirects(self.client.post(url, {"email": "new@example.org"}), receipt)
+        response = self.client.get(receipt)
+        self.assertContains(response, "次はお子さんの端末で")
+        self.assertContains(response, "new@example.org")
+        self.assertNotContains(response, self.mailed_path())
+        self.assertIn("no-store", response.headers["Cache-Control"])
+        self.assertRedirects(self.client.post(url, {"email": parent.email}), receipt)
+        self.assertContains(self.client.get(receipt), "次はお子さんの端末で")
+        self.assertEqual(len(mail.outbox), 1)
+        child = Member.objects.create_user("child", household=self.household)
+        self.client.force_login(child)
+        self.assertEqual(self.client.get(receipt).status_code, 403)
+
     def test_only_registered_email_can_log_in(self):
         password = self.data["new_password1"]
         member = Member.objects.create_user("legacy@example.org", password=password,

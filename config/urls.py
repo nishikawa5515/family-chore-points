@@ -12,6 +12,7 @@ urlpatterns = [
     path("family/leave/<int:pk>/", family.departure, name="request_leave"),
     path("family/leave/<int:pk>/approve/", family.departure, {"approve": True}, name="approve_leave"),
     path("family/invite/", accounts.invite_child, name="invite_child"),
+    path("family/invite/next/", accounts.invite_next, name="invite_next"),
     path("family/verify/", accounts.check_account_email, name="check_account_email"),
     path("join/confirm/<str:token>/", accounts.confirm_email, name="confirm_email"),
     path("join/<str:token>/", accounts.join, name="join"),
