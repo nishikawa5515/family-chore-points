@@ -154,9 +154,20 @@ def invite_child(request):
         except (ValueError, OSError, SMTPException) as exc:
             form.add_error(None, mail_error(exc))
         if not form.errors:
-            messages.success(request, "招待できる場合は、入力したアドレスに確認メールが届きます。")
-            return redirect("invite_child")
+            request.session["last_child_invite"] = {"parent": request.user.pk, "email": form.cleaned_data["email"]}
+            return redirect("invite_next")
     return render(request, "chores/invite.html", {"form": form})
+
+
+@login_required
+@never_cache
+@require_http_methods(["GET"])
+def invite_next(request):
+    require_parent(request.user)
+    receipt = request.session.get("last_child_invite", {})
+    if receipt.get("parent") != request.user.pk:
+        return redirect("invite_child")
+    return render(request, "chores/invite_next.html", {"email": receipt["email"]})
 
 
 @never_cache
